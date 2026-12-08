@@ -57,14 +57,14 @@ Technology decisions must prioritize:
 | API Specification | OpenAPI 3.x | API contract |
 | API Documentation | Swagger UI | Interactive API documentation |
 | API Code Generation | oapi-codegen | Generate Go API-related code |
-| Database | Supabase (PostgreSQL) | Managed PostgreSQL primary data storage for rapid MVP delivery |
-| Database Driver | pgx | PostgreSQL connectivity to Supabase |
+| Database | PostgreSQL (Local Docker for dev/CI; Supabase for staging/prod) | Primary relational data storage |
+| Database Driver | pgx | PostgreSQL connectivity (local & Supabase) |
 | Query Generation | sqlc | Type-safe SQL code generation |
 | Database Migration | Goose | Database schema versioning |
 | Cache | Redis | Caching and temporary data |
 | Redis Client | go-redis | Redis integration |
 | Background Jobs | River | Persistent background processing |
-| Authentication | Authboss v3 (`github.com/volatiletech/authboss/v3`) | Native Go modular authentication, sessions, and credential management |
+| Authentication | Authboss v3 (`github.com/volatiletech/authboss/v3`) | Native Go modular auth (hybrid: HTTP-only cookies for Web, Bearer tokens for Mobile) |
 | Validation | go-playground/validator | Request and configuration validation |
 | Logging | Go slog | Structured logging |
 | Configuration | caarlos0/env | Environment configuration |
@@ -232,7 +232,7 @@ Examples:
 
 - Application environment.
 - HTTP server configuration.
-- Supabase (PostgreSQL) configuration.
+- PostgreSQL configuration (local Docker in dev/CI; Supabase in staging/prod).
 - Redis configuration.
 - Authboss v3 configuration (session/cookie secrets, token TTLs, issuer/base URL, mail/recovery settings).
 - River configuration.
@@ -371,12 +371,12 @@ Every helper should have a clear responsibility and ownership.
 
 # 6. Database
 
-## 6.1 Supabase (Managed PostgreSQL)
+## 6.1 PostgreSQL (Local Dev & Supabase for Staging/Production)
 
-Supabase (backed by PostgreSQL) is the primary source of truth for Daymark.
+PostgreSQL is the primary source of truth for Daymark across all environments:
 
-**Why Supabase for MVP:**
-Supabase is chosen for the MVP / first version to accelerate delivery by eliminating manual database provisioning, backup configuration, and infrastructure management while preserving full PostgreSQL compatibility.
+- **Development & CI:** Local PostgreSQL (`postgres:16-alpine`) managed via Docker Compose for fast, offline-friendly iteration and isolated integration tests.
+- **Staging & Production:** **Supabase (Managed PostgreSQL)** to accelerate MVP delivery by eliminating manual database provisioning, backup configuration, and infrastructure management while preserving full PostgreSQL compatibility.
 
 It stores:
 
@@ -388,13 +388,14 @@ It stores:
 - Reminder records.
 - Progress-related data.
 
-The Go backend connects directly to Supabase's PostgreSQL instance via `pgx` and `sqlc` rather than relying on PostgREST, preserving type-safe SQL, database transactions, and River background job persistence.
+The Go backend connects directly to PostgreSQL (local or Supabase) via `pgx` and `sqlc` rather than relying on PostgREST, preserving type-safe SQL, database transactions, and River background job persistence.
 
 ## 6.2 Database Technologies
 
 | Technology | Responsibility |
 |---|---|
-| Supabase (PostgreSQL) | Managed primary relational database and local dev stack |
+| PostgreSQL (Local Docker) | Local development and CI relational database |
+| Supabase (PostgreSQL) | Managed relational database for staging and production |
 | pgx | PostgreSQL driver and connection management |
 | sqlc | Type-safe database access code generation |
 | Goose | Database migration management |
@@ -407,8 +408,8 @@ The Go backend connects directly to Supabase's PostgreSQL instance via `pgx` and
 - Define foreign key constraints (including references to `users`).
 - Use database transactions for operations requiring atomicity.
 - Create indexes based on actual query patterns.
-- Apply Daymark domain schema changes through Goose migrations using Supabase's direct connection string.
-- Use Supabase's pooled connection string (Supavisor/PgBouncer) for runtime traffic when appropriate, configuring `pgx` accordingly.
+- Apply Daymark domain schema changes through Goose migrations (against local PostgreSQL in dev/CI, and Supabase's direct connection string in staging/production).
+- In staging/production, use Supabase's pooled connection string (Supavisor/PgBouncer) for API runtime traffic when appropriate (configuring `pgx` for transaction-mode pooling), while keeping direct/session connections for Goose migrations and River workers.
 - Use sqlc for type-safe database access.
 - Avoid unnecessary database queries and N+1 access patterns.
 
@@ -470,31 +471,36 @@ Do not cache every database query by default.
 
 # 8. Authentication and Authorization
 
-## 8.1 Authentication Strategy (Authboss v3)
+## 8.1 Authentication Strategy (Authboss v3 — Hybrid Web & Mobile)
 
 Daymark uses **Authboss v3** (`github.com/volatiletech/authboss/v3`) to provide modular, native Go authentication without maintaining a separate companion auth service.
 
-Authboss v3 runs directly inside `daymark-backend` (`internal/modules/auth/`), backed by **Supabase** PostgreSQL (via `pgx`/`sqlc` implementing `authboss.ServerStorer`) and **Redis** for session/token state caching.
+Authboss v3 runs directly inside `daymark-backend` (`internal/modules/auth/`), backed by **PostgreSQL** (local in dev/CI, Supabase in staging/prod via `pgx`/`sqlc` implementing `authboss.ServerStorer`) and **Redis** for session/token state caching.
 
-Authboss v3 is responsible for:
+Daymark uses a **hybrid client-state strategy** tailored to each client platform:
+
+- **Web (React):** HTTP-only, `Secure`, `SameSite` session cookies paired with CSRF protection.
+- **Mobile (Flutter):** Bearer access/session tokens (sent via `Authorization: Bearer <token>`, stored in `flutter_secure_storage`) with refresh token rotation.
+
+Authboss v3 and `internal/modules/auth/` are responsible for:
 
 - User registration and login (email/password, plus optional OAuth2 modules).
-- Logout and session revocation.
-- Session and token management (cookie/bearer state via `authboss.ClientStateReadWriter` and remember-me tokens).
+- Logout and session/token revocation (including logout-all).
+- Hybrid session & token issuance (HTTP-only cookies for Web, Bearer + refresh tokens for Mobile).
 - Email confirmation and password reset/recovery flows.
 - Rate limiting / account lockout protection (via Authboss `lock` module and middleware).
 
 ## 8.2 Session & Request Verification (Go Backend)
 
-The Go backend (`internal/middleware/authentication.go` and `internal/modules/auth/`) is responsible for verifying authentication credentials managed by Authboss v3:
+The Go backend (`internal/middleware/authentication.go` and `internal/modules/auth/`) verifies credentials for both client types through a unified authentication middleware:
 
-- Load and validate the caller's session/token on protected endpoints using Authboss v3's `LoadClientStateMiddleware` and session/token store.
-- Validate session/token expiration, integrity, and revocation status on every protected request.
-- Extract the authenticated user identity (`user_id`, roles/claims) into the request context.
+- Resolve caller identity from either the `Authorization: Bearer <token>` header (Mobile) or the Authboss HTTP-only session cookie (Web, enforcing CSRF protection on state-changing requests).
+- Validate session/token expiration, signature/integrity, and revocation status on every protected request.
+- Extract the authenticated user identity (`user_id`, roles/claims) into the Gin request context.
 - Apply rate limiting to authentication and protected endpoints.
-- Never log raw passwords, access tokens, session tokens, or cookies.
+- Never log raw passwords, access tokens, refresh tokens, session tokens, or cookies.
 
-Redis may be used to cache active session lookups, while Supabase (PostgreSQL) remains the persistent source of truth.
+Redis may be used to cache active session/token lookups, while PostgreSQL remains the persistent source of truth.
 
 ## 8.3 Password Security
 
@@ -518,7 +524,7 @@ Authentication and authorization must be enforced on the backend, regardless of 
 
 River is the approved background job processing library.
 
-It uses Supabase (PostgreSQL)-backed job persistence and is suitable for Daymark's initial infrastructure.
+It uses PostgreSQL-backed job persistence (local PostgreSQL in dev/CI, Supabase PostgreSQL in staging/production) and is suitable for Daymark's initial infrastructure.
 
 Potential use cases:
 
@@ -661,7 +667,7 @@ daymark-backend/
 
 Rules:
 
-- `.env` contains local environment values and must not be committed.
+- `.env` and `.env.*` (e.g., `.env.dev`, `.env.prod`) contain environment-specific values and must not be committed.
 - `.env.example` documents required environment variables without real credentials.
 - Production credentials must be provided through the deployment environment or secret management system.
 - Configuration must be validated when the application starts.
@@ -682,9 +688,9 @@ The configuration package is responsible for:
 Example configuration categories:
 
 - HTTP server.
-- Supabase (PostgreSQL).
+- PostgreSQL (local in dev/CI; Supabase in staging/production).
 - Redis.
-- Authboss v3 (base URL, session/cookie signing & encryption keys, token TTLs).
+- Authboss v3 (base URL, session/cookie signing & encryption keys, CSRF secret, access/refresh token TTLs).
 - River.
 - Logging.
 - Application environment.
@@ -785,7 +791,7 @@ Initial services:
 
 - Backend API (Go).
 - Background worker (Go / River).
-- Local Supabase stack (via Supabase CLI) or local PostgreSQL for isolated dev/CI.
+- Local PostgreSQL (`postgres:16-alpine`) for development and CI (staging/production connect to Supabase).
 - Redis.
 
 The API and worker should share the same application configuration conventions while supporting different process-specific settings.
