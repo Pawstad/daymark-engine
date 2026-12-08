@@ -1,11 +1,11 @@
 # Daymark Backend — Technology Stack
 
-**Document Version:** 1.0  
+**Document Version:** 1.1  
 **Status:** Approved  
 **Repository:** `daymark-backend`  
 **Scope:** MVP  
 **Architecture:** Modular Monolith  
-**Last Updated:** 2026-11-23
+**Last Updated:** 2026-12-08
 
 ---
 
@@ -52,20 +52,19 @@ Technology decisions must prioritize:
 |---|---|---|
 | Programming Language | Go (Golang) | Backend development |
 | Architecture | Modular Monolith | Application architecture |
-| HTTP Router | Chi | HTTP routing |
+| HTTP Framework | Gin (`gin-gonic/gin`) | HTTP routing, middleware, and request handling |
 | API Architecture | REST API | Client-server communication |
 | API Specification | OpenAPI 3.x | API contract |
 | API Documentation | Swagger UI | Interactive API documentation |
 | API Code Generation | oapi-codegen | Generate Go API-related code |
-| Database | PostgreSQL | Primary data storage |
-| Database Driver | pgx | PostgreSQL connectivity |
+| Database | Supabase (PostgreSQL) | Managed PostgreSQL primary data storage for rapid MVP delivery |
+| Database Driver | pgx | PostgreSQL connectivity to Supabase |
 | Query Generation | sqlc | Type-safe SQL code generation |
 | Database Migration | Goose | Database schema versioning |
 | Cache | Redis | Caching and temporary data |
 | Redis Client | go-redis | Redis integration |
 | Background Jobs | River | Persistent background processing |
-| Authentication | Opaque Access & Refresh Tokens | Session-based authentication |
-| Password Hashing | Argon2id | Secure password storage |
+| Authentication | Better Auth (`better-auth/better-auth`) | Managed auth flows, sessions, and JWT/token issuance |
 | Validation | go-playground/validator | Request and configuration validation |
 | Logging | Go slog | Structured logging |
 | Configuration | caarlos0/env | Environment configuration |
@@ -105,7 +104,7 @@ The initial backend modules are:
 
 | Module | Responsibility |
 |---|---|
-| Auth | Registration, login, logout, token management, and sessions. |
+| Auth | Better Auth integration, session/JWT verification, and user identity mapping. |
 | User | User profile and account information. |
 | Habit | Habit creation, configuration, frequency, and lifecycle. |
 | Schedule | Personal schedule and activity planning. |
@@ -233,9 +232,9 @@ Examples:
 
 - Application environment.
 - HTTP server configuration.
-- PostgreSQL configuration.
+- Supabase (PostgreSQL) configuration.
 - Redis configuration.
-- Authentication configuration.
+- Better Auth configuration (JWKS/session endpoint, issuer, audience).
 - River configuration.
 - Logging configuration.
 
@@ -372,14 +371,16 @@ Every helper should have a clear responsibility and ownership.
 
 # 6. Database
 
-## 6.1 PostgreSQL
+## 6.1 Supabase (Managed PostgreSQL)
 
-PostgreSQL is the primary source of truth for Daymark.
+Supabase (backed by PostgreSQL) is the primary source of truth for Daymark.
+
+**Why Supabase for MVP:**
+Supabase is chosen for the MVP / first version to accelerate delivery by eliminating manual database provisioning, backup configuration, and infrastructure management while preserving full PostgreSQL compatibility.
 
 It stores:
 
-- User accounts.
-- Authentication sessions.
+- User accounts and authentication sessions (managed by Better Auth).
 - Habits and habit categories.
 - Schedules.
 - Focus sessions.
@@ -387,11 +388,13 @@ It stores:
 - Reminder records.
 - Progress-related data.
 
+The Go backend connects directly to Supabase's PostgreSQL instance via `pgx` and `sqlc` rather than relying on PostgREST, preserving type-safe SQL, database transactions, and River background job persistence.
+
 ## 6.2 Database Technologies
 
 | Technology | Responsibility |
 |---|---|
-| PostgreSQL | Primary relational database |
+| Supabase (PostgreSQL) | Managed primary relational database and local dev stack |
 | pgx | PostgreSQL driver and connection management |
 | sqlc | Type-safe database access code generation |
 | Goose | Database migration management |
@@ -401,10 +404,11 @@ It stores:
 - Use UUID identifiers for primary keys.
 - Use `TIMESTAMPTZ` for timestamps representing actual moments in time.
 - Use `DATE` for date-only business concepts.
-- Define foreign key constraints.
+- Define foreign key constraints (including references to Better Auth user identifiers).
 - Use database transactions for operations requiring atomicity.
 - Create indexes based on actual query patterns.
-- Apply schema changes through Goose migrations.
+- Apply Daymark domain schema changes through Goose migrations using Supabase's direct connection string.
+- Use Supabase's pooled connection string (Supavisor/PgBouncer) for runtime traffic when appropriate, configuring `pgx` accordingly.
 - Use sqlc for type-safe database access.
 - Avoid unnecessary database queries and N+1 access patterns.
 
@@ -454,7 +458,7 @@ Use cache-aside where appropriate:
 
 1. Application checks Redis.
 2. If data exists, return cached data.
-3. If data is missing, retrieve it from PostgreSQL.
+3. If data is missing, retrieve it from Supabase (PostgreSQL).
 4. Store the result in Redis with an appropriate expiration.
 5. Invalidate or update the cache when underlying data changes.
 
@@ -466,40 +470,37 @@ Do not cache every database query by default.
 
 # 8. Authentication and Authorization
 
-## 8.1 Authentication Strategy
+## 8.1 Authentication Strategy (Better Auth)
 
-Daymark uses opaque access tokens and refresh tokens.
+Daymark uses **Better Auth** (`github.com/better-auth/better-auth`) to shorten MVP development time by offloading authentication boilerplate to a battle-tested open-source library.
 
-The authentication system must support:
+Because Better Auth is a TypeScript library and `daymark-backend` is written in Go, Better Auth runs as a lightweight companion Auth service / BFF (or alongside the web frontend) backed by the same **Supabase** PostgreSQL database.
 
-- Registration.
-- Login.
-- Logout.
-- Token expiration.
-- Refresh token rotation.
-- Session revocation.
-- Refresh token reuse detection.
-- Session management.
-- Logout-all functionality.
+Better Auth is responsible for:
 
-## 8.2 Token Security
+- User registration and login (email/password and OAuth providers).
+- Logout and session revocation.
+- Token issuance (JWT / bearer / session tokens) and refresh handling.
+- Session management and logout-all functionality.
+- Email verification and password reset flows.
 
-- Generate tokens using cryptographically secure randomness.
-- Store token hashes rather than plaintext tokens in persistent storage.
-- Use short-lived access tokens.
-- Use longer-lived refresh tokens with rotation.
-- Revoke compromised or reused refresh token families.
-- Apply rate limiting to authentication endpoints.
-- Never log raw access or refresh tokens.
-- Validate token expiration and revocation status.
+## 8.2 Token & Session Verification (Go Backend)
 
-Redis may be used as a token lookup cache, while PostgreSQL remains the persistent source of truth.
+The Go backend (`internal/middleware/authentication.go` and `internal/modules/auth/`) is responsible for verifying authentication credentials issued by Better Auth:
+
+- Validate JWTs statelessly against Better Auth's JWKS endpoint (or verify session tokens via Better Auth's session endpoint `/api/auth/get-session`).
+- Validate token signature, expiration, issuer, and audience on every protected request.
+- Extract the authenticated user identity (`user_id`, roles/claims) into the request context.
+- Apply rate limiting to authentication-adjacent and protected endpoints.
+- Never log raw access tokens, session tokens, or cookies.
+
+Redis may be used to cache JWKS keys or verified session lookups, while Supabase (PostgreSQL) remains the persistent source of truth.
 
 ## 8.3 Password Security
 
-Use Argon2id for password hashing.
+Password hashing and credential storage are handled by Better Auth using secure modern hashing algorithms (e.g., scrypt / Argon2id).
 
-Passwords must never be stored in plaintext or reversible encrypted form.
+The Go backend never receives, processes, or stores plaintext or hashed user passwords.
 
 ## 8.4 Authorization
 
@@ -517,15 +518,13 @@ Authentication and authorization must be enforced on the backend, regardless of 
 
 River is the approved background job processing library.
 
-It uses PostgreSQL-backed job persistence and is suitable for Daymark's initial infrastructure.
+It uses Supabase (PostgreSQL)-backed job persistence and is suitable for Daymark's initial infrastructure.
 
 Potential use cases:
 
 - Scheduled reminders.
-- Email verification.
-- Password reset notifications.
-- Expired session cleanup.
 - Deferred application operations.
+- Periodic progress/summary maintenance.
 
 ## 9.2 Job Processing Rules
 
@@ -683,9 +682,9 @@ The configuration package is responsible for:
 Example configuration categories:
 
 - HTTP server.
-- PostgreSQL.
+- Supabase (PostgreSQL).
 - Redis.
-- Authentication.
+- Better Auth (JWKS URL, auth service URL, issuer/audience).
 - River.
 - Logging.
 - Application environment.
@@ -784,9 +783,10 @@ Docker Compose manages local development services.
 
 Initial services:
 
-- Backend API.
-- Background worker.
-- PostgreSQL.
+- Backend API (Go).
+- Background worker (Go / River).
+- Better Auth companion service (or external auth/BFF service).
+- Local Supabase stack (via Supabase CLI) or local PostgreSQL for isolated dev/CI.
 - Redis.
 
 The API and worker should share the same application configuration conventions while supporting different process-specific settings.
@@ -807,7 +807,7 @@ Unit tests should cover:
 
 - Business logic.
 - Business rule validation.
-- Authentication logic.
+- Authentication middleware and Better Auth token/session verification.
 - Habit completion criteria.
 - Focus session state transitions.
 - Reminder processing rules.
@@ -833,4 +833,3 @@ Handler tests should cover:
 - HTTP status codes.
 - Authentication requirements.
 - Authorization and ownership checks.
--
