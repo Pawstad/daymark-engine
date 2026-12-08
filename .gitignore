@@ -4,4 +4,19 @@
 skills-lock.json
 
 # Secrets
+*.pem
+*.key
+
+# IDE
+.idea/
+.vscode/
+
+# Environment variables
 .env
+.env.*
+!.env.example
+
+# Go
+/vendor/
+/bin/
+*.out
