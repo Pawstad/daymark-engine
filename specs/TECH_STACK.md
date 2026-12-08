@@ -64,7 +64,7 @@ Technology decisions must prioritize:
 | Cache | Redis | Caching and temporary data |
 | Redis Client | go-redis | Redis integration |
 | Background Jobs | River | Persistent background processing |
-| Authentication | Better Auth (`better-auth/better-auth`) | Managed auth flows, sessions, and JWT/token issuance |
+| Authentication | Authboss v3 (`github.com/volatiletech/authboss/v3`) | Native Go modular authentication, sessions, and credential management |
 | Validation | go-playground/validator | Request and configuration validation |
 | Logging | Go slog | Structured logging |
 | Configuration | caarlos0/env | Environment configuration |
@@ -104,7 +104,7 @@ The initial backend modules are:
 
 | Module | Responsibility |
 |---|---|
-| Auth | Better Auth integration, session/JWT verification, and user identity mapping. |
+| Auth | Authboss v3 integration, registration/login flows, session management, and user identity mapping. |
 | User | User profile and account information. |
 | Habit | Habit creation, configuration, frequency, and lifecycle. |
 | Schedule | Personal schedule and activity planning. |
@@ -234,7 +234,7 @@ Examples:
 - HTTP server configuration.
 - Supabase (PostgreSQL) configuration.
 - Redis configuration.
-- Better Auth configuration (JWKS/session endpoint, issuer, audience).
+- Authboss v3 configuration (session/cookie secrets, token TTLs, issuer/base URL, mail/recovery settings).
 - River configuration.
 - Logging configuration.
 
@@ -380,7 +380,7 @@ Supabase is chosen for the MVP / first version to accelerate delivery by elimina
 
 It stores:
 
-- User accounts and authentication sessions (managed by Better Auth).
+- User accounts and authentication sessions (managed in-app via Authboss v3).
 - Habits and habit categories.
 - Schedules.
 - Focus sessions.
@@ -404,7 +404,7 @@ The Go backend connects directly to Supabase's PostgreSQL instance via `pgx` and
 - Use UUID identifiers for primary keys.
 - Use `TIMESTAMPTZ` for timestamps representing actual moments in time.
 - Use `DATE` for date-only business concepts.
-- Define foreign key constraints (including references to Better Auth user identifiers).
+- Define foreign key constraints (including references to `users`).
 - Use database transactions for operations requiring atomicity.
 - Create indexes based on actual query patterns.
 - Apply Daymark domain schema changes through Goose migrations using Supabase's direct connection string.
@@ -470,37 +470,37 @@ Do not cache every database query by default.
 
 # 8. Authentication and Authorization
 
-## 8.1 Authentication Strategy (Better Auth)
+## 8.1 Authentication Strategy (Authboss v3)
 
-Daymark uses **Better Auth** (`github.com/better-auth/better-auth`) to shorten MVP development time by offloading authentication boilerplate to a battle-tested open-source library.
+Daymark uses **Authboss v3** (`github.com/volatiletech/authboss/v3`) to provide modular, native Go authentication without maintaining a separate companion auth service.
 
-Because Better Auth is a TypeScript library and `daymark-backend` is written in Go, Better Auth runs as a lightweight companion Auth service / BFF (or alongside the web frontend) backed by the same **Supabase** PostgreSQL database.
+Authboss v3 runs directly inside `daymark-backend` (`internal/modules/auth/`), backed by **Supabase** PostgreSQL (via `pgx`/`sqlc` implementing `authboss.ServerStorer`) and **Redis** for session/token state caching.
 
-Better Auth is responsible for:
+Authboss v3 is responsible for:
 
-- User registration and login (email/password and OAuth providers).
+- User registration and login (email/password, plus optional OAuth2 modules).
 - Logout and session revocation.
-- Token issuance (JWT / bearer / session tokens) and refresh handling.
-- Session management and logout-all functionality.
-- Email verification and password reset flows.
+- Session and token management (cookie/bearer state via `authboss.ClientStateReadWriter` and remember-me tokens).
+- Email confirmation and password reset/recovery flows.
+- Rate limiting / account lockout protection (via Authboss `lock` module and middleware).
 
-## 8.2 Token & Session Verification (Go Backend)
+## 8.2 Session & Request Verification (Go Backend)
 
-The Go backend (`internal/middleware/authentication.go` and `internal/modules/auth/`) is responsible for verifying authentication credentials issued by Better Auth:
+The Go backend (`internal/middleware/authentication.go` and `internal/modules/auth/`) is responsible for verifying authentication credentials managed by Authboss v3:
 
-- Validate JWTs statelessly against Better Auth's JWKS endpoint (or verify session tokens via Better Auth's session endpoint `/api/auth/get-session`).
-- Validate token signature, expiration, issuer, and audience on every protected request.
+- Load and validate the caller's session/token on protected endpoints using Authboss v3's `LoadClientStateMiddleware` and session/token store.
+- Validate session/token expiration, integrity, and revocation status on every protected request.
 - Extract the authenticated user identity (`user_id`, roles/claims) into the request context.
-- Apply rate limiting to authentication-adjacent and protected endpoints.
-- Never log raw access tokens, session tokens, or cookies.
+- Apply rate limiting to authentication and protected endpoints.
+- Never log raw passwords, access tokens, session tokens, or cookies.
 
-Redis may be used to cache JWKS keys or verified session lookups, while Supabase (PostgreSQL) remains the persistent source of truth.
+Redis may be used to cache active session lookups, while Supabase (PostgreSQL) remains the persistent source of truth.
 
 ## 8.3 Password Security
 
-Password hashing and credential storage are handled by Better Auth using secure modern hashing algorithms (e.g., scrypt / Argon2id).
+Password hashing and verification are handled within `daymark-backend` via Authboss v3 (using secure modern hashing such as Argon2id or bcrypt via Authboss's `Hasher` / default configuration).
 
-The Go backend never receives, processes, or stores plaintext or hashed user passwords.
+Passwords must never be stored in plaintext or reversible encrypted form, and must never be logged.
 
 ## 8.4 Authorization
 
@@ -684,7 +684,7 @@ Example configuration categories:
 - HTTP server.
 - Supabase (PostgreSQL).
 - Redis.
-- Better Auth (JWKS URL, auth service URL, issuer/audience).
+- Authboss v3 (base URL, session/cookie signing & encryption keys, token TTLs).
 - River.
 - Logging.
 - Application environment.
@@ -785,7 +785,6 @@ Initial services:
 
 - Backend API (Go).
 - Background worker (Go / River).
-- Better Auth companion service (or external auth/BFF service).
 - Local Supabase stack (via Supabase CLI) or local PostgreSQL for isolated dev/CI.
 - Redis.
 
@@ -807,7 +806,7 @@ Unit tests should cover:
 
 - Business logic.
 - Business rule validation.
-- Authentication middleware and Better Auth token/session verification.
+- Authentication middleware and Authboss v3 session/token verification.
 - Habit completion criteria.
 - Focus session state transitions.
 - Reminder processing rules.

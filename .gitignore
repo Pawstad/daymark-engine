@@ -1,0 +1,7 @@
+# Skills
+.agents/
+.claude/
+skills-lock.json
+
+# Secrets
+.env
