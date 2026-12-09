@@ -1,0 +1,67 @@
+package validation
+
+import (
+	"errors"
+	"reflect"
+	"strings"
+	"sync"
+
+	"github.com/go-playground/validator/v10"
+
+	apperrors "github.com/Pawstad/daymark-engine/internal/shared/errors"
+)
+
+var (
+	once     sync.Once
+	instance *validator.Validate
+)
+
+func Validator() *validator.Validate {
+	once.Do(func() {
+		v := validator.New()
+		v.RegisterTagNameFunc(func(fld reflect.StructField) string {
+			name := strings.SplitN(fld.Tag.Get("json"), ",", 2)[0]
+			if name == "-" || name == "" {
+				return fld.Name
+			}
+			return name
+		})
+		instance = v
+	})
+	return instance
+}
+
+func Struct(s any) error {
+	err := Validator().Struct(s)
+	if err == nil {
+		return nil
+	}
+
+	var valErrs validator.ValidationErrors
+	if !errors.As(err, &valErrs) {
+		return apperrors.Validation("invalid request payload", nil)
+	}
+
+	details := make(map[string]string, len(valErrs))
+	for _, fe := range valErrs {
+		details[fe.Field()] = formatTagMessage(fe)
+	}
+	return apperrors.Validation("validation failed", details)
+}
+
+func formatTagMessage(fe validator.FieldError) string {
+	switch fe.Tag() {
+	case "required":
+		return "is required"
+	case "email":
+		return "must be a valid email address"
+	case "min":
+		return "must be at least " + fe.Param()
+	case "max":
+		return "must be at most " + fe.Param()
+	case "oneof":
+		return "must be one of: " + fe.Param()
+	default:
+		return "failed validation rule: " + fe.Tag()
+	}
+}
