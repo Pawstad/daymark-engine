@@ -1,0 +1,194 @@
+package config
+
+import (
+	"bytes"
+	"log/slog"
+	"maps"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/caarlos0/env/v11"
+)
+
+func baseTestEnv() map[string]string {
+	return map[string]string{
+		"APP_ENV":             "test",
+		"AUTH_SESSION_SECRET": "12345678901234567890123456789012",
+		"AUTH_CSRF_SECRET":    "abcdefghijklmnopqrstuvwxyz123456",
+		"DB_PASSWORD":         "secret-pass",
+	}
+}
+
+func prodTestEnv() map[string]string {
+	m := baseTestEnv()
+	m["APP_ENV"] = "production"
+	m["DB_SSL_MODE"] = "require"
+	m["AUTH_COOKIE_SECURE"] = "true"
+	return m
+}
+
+func parseMap(m map[string]string) (*Config, error) {
+	return parse(env.Options{Environment: m})
+}
+
+func TestParse_ValidDevAndTransactionPool(t *testing.T) {
+	m := baseTestEnv()
+	m["DB_POOL_MODE"] = "transaction"
+	m["SWAGGER_ENABLED"] = "true"
+	m["DB_PASSWORD"] = "p@ss:w/ord#1"
+
+	cfg, err := parseMap(m)
+	if err != nil {
+		t.Fatalf("expected valid config, got error: %v", err)
+	}
+	if !cfg.Database.UseSimpleProtocol() {
+		t.Fatal("expected UseSimpleProtocol() == true for transaction pool mode")
+	}
+	if !strings.Contains(cfg.Database.DSN(), "sslmode=disable") {
+		t.Fatalf("unexpected DSN: %s", cfg.Database.DSN())
+	}
+	if !strings.Contains(cfg.Database.DSN(), "p%40ss%3Aw%2Ford%231") {
+		t.Fatalf("expected URL-encoded password in DSN, got: %s", cfg.Database.DSN())
+	}
+	if len(cfg.App.CORSAllowedOrigins) != 1 || cfg.App.CORSAllowedOrigins[0] != "http://localhost:5173" {
+		t.Fatalf("expected dev localhost CORS default, got %v", cfg.App.CORSAllowedOrigins)
+	}
+}
+
+func TestParse_SingleFieldValidationFailures(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(m map[string]string)
+	}{
+		{
+			name:   "missing DB_PASSWORD",
+			mutate: func(m map[string]string) { delete(m, "DB_PASSWORD") },
+		},
+		{
+			name:   "empty DB_PASSWORD",
+			mutate: func(m map[string]string) { m["DB_PASSWORD"] = "" },
+		},
+		{
+			name:   "short AUTH_SESSION_SECRET",
+			mutate: func(m map[string]string) { m["AUTH_SESSION_SECRET"] = "short" },
+		},
+		{
+			name:   "short AUTH_CSRF_SECRET",
+			mutate: func(m map[string]string) { m["AUTH_CSRF_SECRET"] = "short" },
+		},
+		{
+			name: "DB_MIN_CONNS exceeds DB_MAX_CONNS",
+			mutate: func(m map[string]string) {
+				m["DB_MIN_CONNS"] = "20"
+				m["DB_MAX_CONNS"] = "10"
+			},
+		},
+		{
+			name: "refresh TTL not greater than access TTL",
+			mutate: func(m map[string]string) {
+				m["AUTH_ACCESS_TOKEN_TTL"] = "1h"
+				m["AUTH_REFRESH_TOKEN_TTL"] = "1h"
+			},
+		},
+		{
+			name:   "invalid DB_POOL_MODE",
+			mutate: func(m map[string]string) { m["DB_POOL_MODE"] = "bogus" },
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := maps.Clone(baseTestEnv())
+			tc.mutate(m)
+			if _, err := parseMap(m); err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+		})
+	}
+}
+
+func TestParse_ProductionHardening(t *testing.T) {
+	t.Run("valid production forces Swagger off and does not default localhost CORS", func(t *testing.T) {
+		m := prodTestEnv()
+		m["SWAGGER_ENABLED"] = "true"
+		m["CORS_ALLOWED_ORIGINS"] = ""
+
+		cfg, err := parseMap(m)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.App.SwaggerEnabled {
+			t.Fatal("expected SwaggerEnabled forced false in production")
+		}
+		if len(cfg.App.CORSAllowedOrigins) != 0 {
+			t.Fatalf("expected empty CORS origins in production when unset, got %v", cfg.App.CORSAllowedOrigins)
+		}
+	})
+
+	prodFailures := []struct {
+		name   string
+		mutate func(m map[string]string)
+	}{
+		{
+			name:   "DB_SSL_MODE disable rejected in prod",
+			mutate: func(m map[string]string) { m["DB_SSL_MODE"] = "disable" },
+		},
+		{
+			name:   "AUTH_COOKIE_SECURE false rejected in prod",
+			mutate: func(m map[string]string) { m["AUTH_COOKIE_SECURE"] = "false" },
+		},
+		{
+			name: "identical session and CSRF secrets rejected in prod",
+			mutate: func(m map[string]string) {
+				m["AUTH_CSRF_SECRET"] = m["AUTH_SESSION_SECRET"]
+			},
+		},
+		{
+			name: "placeholder secret rejected in staging",
+			mutate: func(m map[string]string) {
+				m["APP_ENV"] = "staging"
+				m["AUTH_SESSION_SECRET"] = "change-me-to-a-32-byte-minimum-secret-key"
+			},
+		},
+	}
+
+	for _, tc := range prodFailures {
+		t.Run(tc.name, func(t *testing.T) {
+			m := maps.Clone(prodTestEnv())
+			tc.mutate(m)
+			if _, err := parseMap(m); err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+		})
+	}
+}
+
+func TestLoadDotEnv_ExplicitMissingFileReturnsError(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "does-not-exist.env"))
+
+	if err := loadDotEnv(); err == nil {
+		t.Fatal("expected error when explicit ENV_FILE does not exist")
+	}
+}
+
+func TestConfig_LogValueMasksSecrets(t *testing.T) {
+	m := baseTestEnv()
+	m["REDIS_PASSWORD"] = "redis-top-secret"
+	cfg, err := parseMap(m)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	var buf bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&buf, nil))
+	log.Info("loaded config", "auth", cfg.Auth, "db", cfg.Database, "redis", cfg.Redis)
+
+	out := buf.String()
+	for _, secret := range []string{cfg.Auth.SessionSecret, cfg.Auth.CSRFSecret, cfg.Database.Password, cfg.Redis.Password} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("secret %q leaked through LogValue: %s", secret, out)
+		}
+	}
+}

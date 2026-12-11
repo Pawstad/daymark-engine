@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: daymark_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install codegen & migration tools
+        run: |
+          go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
+          go install github.com/pressly/goose/v3/cmd/goose@latest
+          go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@latest
+
+      - name: Verify generated code is up to date
+        run: |
+          sqlc generate
+          oapi-codegen -config api/oapi-codegen.yaml api/openapi.yaml
+          git diff --exit-code
+
+      - name: Run Goose migrations smoke test
+        run: |
+          goose -dir db/migrations postgres "postgres://postgres:postgres@localhost:5432/daymark_test?sslmode=disable" up
+
+      - name: Vet & test
+        run: |
+          go vet ./...
+          go test -race ./...
+
+      - name: Build binaries
+        run: |
+          go build ./cmd/api
+          go build ./cmd/worker

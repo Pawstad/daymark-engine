@@ -1,11 +1,11 @@
 # Daymark Backend — Technology Stack
 
-**Document Version:** 1.0  
+**Document Version:** 1.1  
 **Status:** Approved  
 **Repository:** `daymark-backend`  
 **Scope:** MVP  
 **Architecture:** Modular Monolith  
-**Last Updated:** 2026-11-23
+**Last Updated:** 2026-12-08
 
 ---
 
@@ -52,20 +52,19 @@ Technology decisions must prioritize:
 |---|---|---|
 | Programming Language | Go (Golang) | Backend development |
 | Architecture | Modular Monolith | Application architecture |
-| HTTP Router | Chi | HTTP routing |
+| HTTP Framework | Gin (`gin-gonic/gin`) | HTTP routing, middleware, and request handling |
 | API Architecture | REST API | Client-server communication |
 | API Specification | OpenAPI 3.x | API contract |
 | API Documentation | Swagger UI | Interactive API documentation |
 | API Code Generation | oapi-codegen | Generate Go API-related code |
-| Database | PostgreSQL | Primary data storage |
-| Database Driver | pgx | PostgreSQL connectivity |
+| Database | PostgreSQL (Local Docker for dev/CI; Supabase for staging/prod) | Primary relational data storage |
+| Database Driver | pgx | PostgreSQL connectivity (local & Supabase) |
 | Query Generation | sqlc | Type-safe SQL code generation |
 | Database Migration | Goose | Database schema versioning |
 | Cache | Redis | Caching and temporary data |
 | Redis Client | go-redis | Redis integration |
 | Background Jobs | River | Persistent background processing |
-| Authentication | Opaque Access & Refresh Tokens | Session-based authentication |
-| Password Hashing | Argon2id | Secure password storage |
+| Authentication | Authboss v3 (`github.com/volatiletech/authboss/v3`) | Native Go modular auth (hybrid: HTTP-only cookies for Web, Bearer tokens for Mobile) |
 | Validation | go-playground/validator | Request and configuration validation |
 | Logging | Go slog | Structured logging |
 | Configuration | caarlos0/env | Environment configuration |
@@ -105,7 +104,7 @@ The initial backend modules are:
 
 | Module | Responsibility |
 |---|---|
-| Auth | Registration, login, logout, token management, and sessions. |
+| Auth | Authboss v3 integration, registration/login flows, session management, and user identity mapping. |
 | User | User profile and account information. |
 | Habit | Habit creation, configuration, frequency, and lifecycle. |
 | Schedule | Personal schedule and activity planning. |
@@ -233,9 +232,9 @@ Examples:
 
 - Application environment.
 - HTTP server configuration.
-- PostgreSQL configuration.
+- PostgreSQL configuration (local Docker in dev/CI; Supabase in staging/prod).
 - Redis configuration.
-- Authentication configuration.
+- Authboss v3 configuration (session/cookie secrets, token TTLs, issuer/base URL, mail/recovery settings).
 - River configuration.
 - Logging configuration.
 
@@ -372,14 +371,16 @@ Every helper should have a clear responsibility and ownership.
 
 # 6. Database
 
-## 6.1 PostgreSQL
+## 6.1 PostgreSQL (Local Dev & Supabase for Staging/Production)
 
-PostgreSQL is the primary source of truth for Daymark.
+PostgreSQL is the primary source of truth for Daymark across all environments:
+
+- **Development & CI:** Local PostgreSQL (`postgres:17-alpine`) managed via Docker Compose for fast, offline-friendly iteration and isolated integration tests.
+- **Staging & Production:** **Supabase (Managed PostgreSQL)** to accelerate MVP delivery by eliminating manual database provisioning, backup configuration, and infrastructure management while preserving full PostgreSQL compatibility.
 
 It stores:
 
-- User accounts.
-- Authentication sessions.
+- User accounts and authentication sessions (managed in-app via Authboss v3).
 - Habits and habit categories.
 - Schedules.
 - Focus sessions.
@@ -387,11 +388,14 @@ It stores:
 - Reminder records.
 - Progress-related data.
 
+The Go backend connects directly to PostgreSQL (local or Supabase) via `pgx` and `sqlc` rather than relying on PostgREST, preserving type-safe SQL, database transactions, and River background job persistence.
+
 ## 6.2 Database Technologies
 
 | Technology | Responsibility |
 |---|---|
-| PostgreSQL | Primary relational database |
+| PostgreSQL (Local Docker) | Local development and CI relational database |
+| Supabase (PostgreSQL) | Managed relational database for staging and production |
 | pgx | PostgreSQL driver and connection management |
 | sqlc | Type-safe database access code generation |
 | Goose | Database migration management |
@@ -401,10 +405,11 @@ It stores:
 - Use UUID identifiers for primary keys.
 - Use `TIMESTAMPTZ` for timestamps representing actual moments in time.
 - Use `DATE` for date-only business concepts.
-- Define foreign key constraints.
+- Define foreign key constraints (including references to `users`).
 - Use database transactions for operations requiring atomicity.
 - Create indexes based on actual query patterns.
-- Apply schema changes through Goose migrations.
+- Apply Daymark domain schema changes through Goose migrations (against local PostgreSQL in dev/CI, and Supabase's direct connection string in staging/production).
+- In staging/production, use Supabase's pooled connection string (Supavisor/PgBouncer) for API runtime traffic when appropriate (configuring `pgx` for transaction-mode pooling), while keeping direct/session connections for Goose migrations and River workers.
 - Use sqlc for type-safe database access.
 - Avoid unnecessary database queries and N+1 access patterns.
 
@@ -454,7 +459,7 @@ Use cache-aside where appropriate:
 
 1. Application checks Redis.
 2. If data exists, return cached data.
-3. If data is missing, retrieve it from PostgreSQL.
+3. If data is missing, retrieve it from Supabase (PostgreSQL).
 4. Store the result in Redis with an appropriate expiration.
 5. Invalidate or update the cache when underlying data changes.
 
@@ -466,40 +471,42 @@ Do not cache every database query by default.
 
 # 8. Authentication and Authorization
 
-## 8.1 Authentication Strategy
+## 8.1 Authentication Strategy (Authboss v3 — Hybrid Web & Mobile)
 
-Daymark uses opaque access tokens and refresh tokens.
+Daymark uses **Authboss v3** (`github.com/volatiletech/authboss/v3`) to provide modular, native Go authentication without maintaining a separate companion auth service.
 
-The authentication system must support:
+Authboss v3 runs directly inside `daymark-backend` (`internal/modules/auth/`), backed by **PostgreSQL** (local in dev/CI, Supabase in staging/prod via `pgx`/`sqlc` implementing `authboss.ServerStorer`) and **Redis** for session/token state caching.
 
-- Registration.
-- Login.
-- Logout.
-- Token expiration.
-- Refresh token rotation.
-- Session revocation.
-- Refresh token reuse detection.
-- Session management.
-- Logout-all functionality.
+Daymark uses a **hybrid client-state strategy** tailored to each client platform:
 
-## 8.2 Token Security
+- **Web (React):** HTTP-only, `Secure`, `SameSite` session cookies paired with CSRF protection.
+- **Mobile (Flutter):** Bearer access/session tokens (sent via `Authorization: Bearer <token>`, stored in `flutter_secure_storage`) with refresh token rotation.
 
-- Generate tokens using cryptographically secure randomness.
-- Store token hashes rather than plaintext tokens in persistent storage.
-- Use short-lived access tokens.
-- Use longer-lived refresh tokens with rotation.
-- Revoke compromised or reused refresh token families.
-- Apply rate limiting to authentication endpoints.
-- Never log raw access or refresh tokens.
-- Validate token expiration and revocation status.
+Authboss v3 and `internal/modules/auth/` are responsible for:
 
-Redis may be used as a token lookup cache, while PostgreSQL remains the persistent source of truth.
+- User registration and login (email/password, plus optional OAuth2 modules).
+- Logout and session/token revocation (including logout-all).
+- Hybrid session & token issuance (HTTP-only cookies for Web, Bearer + refresh tokens for Mobile).
+- Email confirmation and password reset/recovery flows.
+- Rate limiting / account lockout protection (via Authboss `lock` module and middleware).
+
+## 8.2 Session & Request Verification (Go Backend)
+
+The Go backend (`internal/middleware/authentication.go` and `internal/modules/auth/`) verifies credentials for both client types through a unified authentication middleware:
+
+- Resolve caller identity from either the `Authorization: Bearer <token>` header (Mobile) or the Authboss HTTP-only session cookie (Web, enforcing CSRF protection on state-changing requests).
+- Validate session/token expiration, signature/integrity, and revocation status on every protected request.
+- Extract the authenticated user identity (`user_id`, roles/claims) into the Gin request context.
+- Apply rate limiting to authentication and protected endpoints.
+- Never log raw passwords, access tokens, refresh tokens, session tokens, or cookies.
+
+Redis may be used to cache active session/token lookups, while PostgreSQL remains the persistent source of truth.
 
 ## 8.3 Password Security
 
-Use Argon2id for password hashing.
+Password hashing and verification are handled within `daymark-backend` via Authboss v3 (using secure modern hashing such as Argon2id or bcrypt via Authboss's `Hasher` / default configuration).
 
-Passwords must never be stored in plaintext or reversible encrypted form.
+Passwords must never be stored in plaintext or reversible encrypted form, and must never be logged.
 
 ## 8.4 Authorization
 
@@ -517,15 +524,13 @@ Authentication and authorization must be enforced on the backend, regardless of 
 
 River is the approved background job processing library.
 
-It uses PostgreSQL-backed job persistence and is suitable for Daymark's initial infrastructure.
+It uses PostgreSQL-backed job persistence (local PostgreSQL in dev/CI, Supabase PostgreSQL in staging/production) and is suitable for Daymark's initial infrastructure.
 
 Potential use cases:
 
 - Scheduled reminders.
-- Email verification.
-- Password reset notifications.
-- Expired session cleanup.
 - Deferred application operations.
+- Periodic progress/summary maintenance.
 
 ## 9.2 Job Processing Rules
 
@@ -662,7 +667,7 @@ daymark-backend/
 
 Rules:
 
-- `.env` contains local environment values and must not be committed.
+- `.env` and `.env.*` (e.g., `.env.dev`, `.env.prod`) contain environment-specific values and must not be committed.
 - `.env.example` documents required environment variables without real credentials.
 - Production credentials must be provided through the deployment environment or secret management system.
 - Configuration must be validated when the application starts.
@@ -683,9 +688,9 @@ The configuration package is responsible for:
 Example configuration categories:
 
 - HTTP server.
-- PostgreSQL.
+- PostgreSQL (local in dev/CI; Supabase in staging/production).
 - Redis.
-- Authentication.
+- Authboss v3 (base URL, session/cookie signing & encryption keys, CSRF secret, access/refresh token TTLs).
 - River.
 - Logging.
 - Application environment.
@@ -784,9 +789,9 @@ Docker Compose manages local development services.
 
 Initial services:
 
-- Backend API.
-- Background worker.
-- PostgreSQL.
+- Backend API (Go).
+- Background worker (Go / River).
+- Local PostgreSQL (`postgres:17-alpine`) for development and CI (staging/production connect to Supabase).
 - Redis.
 
 The API and worker should share the same application configuration conventions while supporting different process-specific settings.
@@ -807,7 +812,7 @@ Unit tests should cover:
 
 - Business logic.
 - Business rule validation.
-- Authentication logic.
+- Authentication middleware and Authboss v3 session/token verification.
 - Habit completion criteria.
 - Focus session state transitions.
 - Reminder processing rules.
@@ -833,4 +838,3 @@ Handler tests should cover:
 - HTTP status codes.
 - Authentication requirements.
 - Authorization and ownership checks.
--
