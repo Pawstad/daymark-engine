@@ -1,0 +1,103 @@
+openapi: 3.0.3
+info:
+  title: Daymark Engine API
+  version: 0.1.0
+  description: Official REST API contract for Daymark Web and Mobile clients.
+
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: Mobile bearer access token issued by Authboss v3 hybrid auth.
+    CookieAuth:
+      type: apiKey
+      in: cookie
+      name: daymark_session
+      description: Web HTTP-only session cookie (requires X-CSRF-Token on mutating requests).
+
+  schemas:
+    HealthStatus:
+      type: string
+      enum: [ok, degraded]
+
+    DependencyStatus:
+      type: string
+      enum: [ok, down]
+
+    HealthDependencies:
+      type: object
+      required:
+        - database
+        - redis
+      properties:
+        database:
+          $ref: "#/components/schemas/DependencyStatus"
+        redis:
+          $ref: "#/components/schemas/DependencyStatus"
+
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - dependencies
+      properties:
+        status:
+          $ref: "#/components/schemas/HealthStatus"
+        dependencies:
+          $ref: "#/components/schemas/HealthDependencies"
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: object
+          required:
+            - code
+            - message
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            request_id:
+              type: string
+            details:
+              type: object
+              additionalProperties:
+                type: string
+
+paths:
+  /api/v1/healthz:
+    get:
+      operationId: getHealth
+      summary: Check API, PostgreSQL, and Redis readiness
+      tags:
+        - System
+      responses:
+        "200":
+          description: Service and dependencies are healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/HealthResponse"
+        "503":
+          description: One or more dependencies are unavailable
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/HealthResponse"
