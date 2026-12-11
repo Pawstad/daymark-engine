@@ -91,6 +91,18 @@ paths:
                 properties:
                   data:
                     $ref: "#/components/schemas/HealthResponse"
+        "429":
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "503":
           description: One or more dependencies are unavailable
           content:

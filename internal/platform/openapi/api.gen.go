@@ -46,6 +46,16 @@ func (e HealthStatus) Valid() bool {
 // DependencyStatus defines model for DependencyStatus.
 type DependencyStatus string
 
+// ErrorResponse defines model for ErrorResponse.
+type ErrorResponse struct {
+	Error struct {
+		Code      string             `json:"code"`
+		Details   *map[string]string `json:"details,omitempty"`
+		Message   string             `json:"message"`
+		RequestId *string            `json:"request_id,omitempty"`
+	} `json:"error"`
+}
+
 // HealthDependencies defines model for HealthDependencies.
 type HealthDependencies struct {
 	Database DependencyStatus `json:"database"`
