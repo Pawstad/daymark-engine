@@ -7,14 +7,22 @@ import (
 	"strings"
 )
 
+var keyNormalizer = strings.NewReplacer("-", "", "_", "")
+
 var sensitiveKeyFragments = []string{
 	"password",
 	"secret",
 	"token",
 	"authorization",
 	"cookie",
-	"api_key",
 	"apikey",
+	"dsn",
+	"session",
+	"credential",
+	"privatekey",
+	"signingkey",
+	"jwt",
+	"bearer",
 }
 
 func New(levelStr, appEnv string) *slog.Logger {
@@ -22,10 +30,14 @@ func New(levelStr, appEnv string) *slog.Logger {
 }
 
 func NewWithWriter(w io.Writer, levelStr, appEnv string) *slog.Logger {
+	if w == nil {
+		w = io.Discard
+	}
+
 	opts := &slog.HandlerOptions{
 		Level: parseLevel(levelStr),
-		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
-			if isSensitiveKey(a.Key) {
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			if isSensitiveKey(a.Key) || hasSensitiveGroup(groups) {
 				return slog.String(a.Key, "[REDACTED]")
 			}
 			return a
@@ -51,10 +63,19 @@ func parseLevel(levelStr string) slog.Level {
 	}
 }
 
+func hasSensitiveGroup(groups []string) bool {
+	for _, g := range groups {
+		if isSensitiveKey(g) {
+			return true
+		}
+	}
+	return false
+}
+
 func isSensitiveKey(key string) bool {
-	lower := strings.ToLower(key)
+	normalized := keyNormalizer.Replace(strings.ToLower(key))
 	for _, frag := range sensitiveKeyFragments {
-		if strings.Contains(lower, frag) {
+		if strings.Contains(normalized, frag) {
 			return true
 		}
 	}

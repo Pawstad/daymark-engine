@@ -16,7 +16,7 @@ var (
 	instance *validator.Validate
 )
 
-func Validator() *validator.Validate {
+func getValidator() *validator.Validate {
 	once.Do(func() {
 		v := validator.New()
 		v.RegisterTagNameFunc(func(fld reflect.StructField) string {
@@ -32,21 +32,31 @@ func Validator() *validator.Validate {
 }
 
 func Struct(s any) error {
-	err := Validator().Struct(s)
+	err := getValidator().Struct(s)
 	if err == nil {
 		return nil
 	}
 
 	var valErrs validator.ValidationErrors
 	if !errors.As(err, &valErrs) {
-		return apperrors.Validation("invalid request payload", nil)
+		// Non-ValidationErrors (e.g. *validator.InvalidValidationError for nil/non-struct)
+		// indicate a caller/programming bug rather than invalid client input.
+		return apperrors.Internal(err)
 	}
 
 	details := make(map[string]string, len(valErrs))
 	for _, fe := range valErrs {
-		details[fe.Field()] = formatTagMessage(fe)
+		details[fieldPath(fe)] = formatTagMessage(fe)
 	}
 	return apperrors.Validation("validation failed", details)
+}
+
+func fieldPath(fe validator.FieldError) string {
+	ns := fe.Namespace()
+	if _, rest, ok := strings.Cut(ns, "."); ok && rest != "" {
+		return rest
+	}
+	return fe.Field()
 }
 
 func formatTagMessage(fe validator.FieldError) string {

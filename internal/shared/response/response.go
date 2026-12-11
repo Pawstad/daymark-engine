@@ -51,15 +51,24 @@ func Fail(c *gin.Context, log *slog.Logger, err error) {
 		appErr = apperrors.Internal(err)
 	}
 
-	if appErr.HTTPStatus >= http.StatusInternalServerError && log != nil {
+	status := appErr.HTTPStatus
+	if status < 100 || status > 599 {
+		status = http.StatusInternalServerError
+	}
+
+	if status >= http.StatusInternalServerError && log != nil {
+		path := ""
+		if c.Request != nil && c.Request.URL != nil {
+			path = c.Request.URL.Path
+		}
 		log.Error("request failed with internal error",
 			"request_id", reqID,
-			"path", c.Request.URL.Path,
+			"path", path,
 			"error", err,
 		)
 	}
 
-	c.AbortWithStatusJSON(appErr.HTTPStatus, ErrorEnvelope{
+	c.AbortWithStatusJSON(status, ErrorEnvelope{
 		Error: ErrorBody{
 			Code:      appErr.Code,
 			Message:   appErr.Message,

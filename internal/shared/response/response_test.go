@@ -74,6 +74,21 @@ func TestFail_WritesAppErrorDetailsWithoutInternalLog(t *testing.T) {
 	}
 }
 
+func TestFail_GuardsNilRequestAndInvalidHTTPStatus(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var logBuf bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&logBuf, nil))
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	// Intentionally leave c.Request == nil and pass HTTPStatus == 0.
+	Fail(c, log, &apperrors.AppError{Code: apperrors.CodeInternal, Message: "broken status", HTTPStatus: 0})
+
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("expected fallback 500, got %d", w.Code)
+	}
+}
+
 func TestSuccessHelpers(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

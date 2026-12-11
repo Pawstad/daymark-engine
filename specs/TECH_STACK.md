@@ -375,7 +375,7 @@ Every helper should have a clear responsibility and ownership.
 
 PostgreSQL is the primary source of truth for Daymark across all environments:
 
-- **Development & CI:** Local PostgreSQL (`postgres:16-alpine`) managed via Docker Compose for fast, offline-friendly iteration and isolated integration tests.
+- **Development & CI:** Local PostgreSQL (`postgres:17-alpine`) managed via Docker Compose for fast, offline-friendly iteration and isolated integration tests.
 - **Staging & Production:** **Supabase (Managed PostgreSQL)** to accelerate MVP delivery by eliminating manual database provisioning, backup configuration, and infrastructure management while preserving full PostgreSQL compatibility.
 
 It stores:
@@ -791,7 +791,7 @@ Initial services:
 
 - Backend API (Go).
 - Background worker (Go / River).
-- Local PostgreSQL (`postgres:16-alpine`) for development and CI (staging/production connect to Supabase).
+- Local PostgreSQL (`postgres:17-alpine`) for development and CI (staging/production connect to Supabase).
 - Redis.
 
 The API and worker should share the same application configuration conventions while supporting different process-specific settings.

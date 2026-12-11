@@ -1,0 +1,96 @@
+package httpserver
+
+import (
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/Pawstad/daymark-engine/api"
+	"github.com/Pawstad/daymark-engine/config"
+	"github.com/Pawstad/daymark-engine/internal/middleware"
+	"github.com/Pawstad/daymark-engine/internal/platform/openapi"
+	apperrors "github.com/Pawstad/daymark-engine/internal/shared/errors"
+	"github.com/Pawstad/daymark-engine/internal/shared/response"
+)
+
+const swaggerUIHTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Daymark API Docs</title>
+  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" />
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <script>
+    window.onload = () => {
+      SwaggerUIBundle({ url: "/api/openapi.yaml", dom_id: "#swagger-ui" });
+    };
+  </script>
+</body>
+</html>`
+
+type RouterDeps struct {
+	Config         *config.Config
+	Logger         *slog.Logger
+	DB             Pinger
+	Redis          Pinger
+	RateLimitStore middleware.RateLimitStore
+}
+
+func NewRouter(deps RouterDeps) (*gin.Engine, error) {
+	if deps.Config.App.IsProduction() {
+		gin.SetMode(gin.ReleaseMode)
+	}
+
+	r := gin.New()
+
+	// Disable proxy trust by default (nil) unless explicit reverse-proxy CIDRs are configured,
+	// preventing X-Forwarded-For IP spoofing against rate limits.
+	var trustedProxies []string
+	if len(deps.Config.App.TrustedProxies) > 0 {
+		trustedProxies = deps.Config.App.TrustedProxies
+	}
+	if err := r.SetTrustedProxies(trustedProxies); err != nil {
+		return nil, fmt.Errorf("configure trusted proxies: %w", err)
+	}
+
+	r.Use(
+		gin.Recovery(),
+		middleware.RequestID(),
+		middleware.SecurityHeaders(deps.Config.App.IsProduction()),
+		middleware.RequestLogger(deps.Logger),
+		middleware.CORS(deps.Config.App.CORSAllowedOrigins),
+		middleware.RateLimit(deps.RateLimitStore, deps.Logger, middleware.RateLimitConfig{
+			Scope:  "global",
+			Limit:  120,
+			Window: time.Minute,
+		}),
+	)
+
+	healthHandler := NewHealthHandler(deps.DB, deps.Redis)
+	openapi.RegisterHandlersWithOptions(r, healthHandler, openapi.GinServerOptions{
+		ErrorHandler: func(c *gin.Context, err error, statusCode int) {
+			if statusCode >= http.StatusBadRequest && statusCode < http.StatusInternalServerError {
+				response.Fail(c, deps.Logger, apperrors.Validation("invalid request parameters", nil))
+				return
+			}
+			response.Fail(c, deps.Logger, err)
+		},
+	})
+
+	if deps.Config.App.SwaggerEnabled && !deps.Config.App.IsProduction() {
+		r.GET("/api/openapi.yaml", func(c *gin.Context) {
+			c.Data(http.StatusOK, "application/yaml; charset=utf-8", api.OpenAPISpec)
+		})
+		r.GET("/api/docs", func(c *gin.Context) {
+			c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(swaggerUIHTML))
+		})
+	}
+
+	return r, nil
+}

@@ -2,6 +2,7 @@ package errors
 
 import (
 	"errors"
+	"maps"
 	"net/http"
 )
 
@@ -39,7 +40,12 @@ func (e *AppError) Unwrap() error {
 }
 
 func Validation(msg string, details map[string]string) *AppError {
-	return &AppError{Code: CodeValidation, Message: msg, Details: details, HTTPStatus: http.StatusBadRequest}
+	return &AppError{
+		Code:       CodeValidation,
+		Message:    msg,
+		Details:    maps.Clone(details),
+		HTTPStatus: http.StatusBadRequest,
+	}
 }
 
 func Unauthorized(msg string) *AppError {
@@ -77,7 +83,7 @@ func Internal(err error) *AppError {
 
 func AsAppError(err error) (*AppError, bool) {
 	var appErr *AppError
-	if errors.As(err, &appErr) {
+	if errors.As(err, &appErr) && appErr != nil {
 		return appErr, true
 	}
 	return nil, false
