@@ -62,3 +62,18 @@ func TestConstructors_MapExpectedHTTPStatusAndCode(t *testing.T) {
 		})
 	}
 }
+
+func TestEdgeCases_TypedNilAndClonedDetails(t *testing.T) {
+	var typedNil *AppError
+	var err error = typedNil
+	if got, ok := AsAppError(err); ok || got != nil {
+		t.Fatalf("expected typed nil *AppError to return (nil, false), got (%v, %v)", got, ok)
+	}
+
+	src := map[string]string{"name": "is required"}
+	valErr := Validation("bad input", src)
+	src["name"] = "mutated"
+	if valErr.Details["name"] != "is required" {
+		t.Fatalf("expected details map to be cloned, got %+v", valErr.Details)
+	}
+}
