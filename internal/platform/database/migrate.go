@@ -9,7 +9,7 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-func MigrateDB(ctx context.Context, dsn, migrationsDir string) error {
+func MigrateUp(ctx context.Context, dsn, migrationsDir string) error {
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return fmt.Errorf("open migration db: %w", err)

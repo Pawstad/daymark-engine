@@ -11,7 +11,20 @@ import (
 	"github.com/Pawstad/daymark-engine/config"
 )
 
-var ErrCacheMiss = errors.New("cache miss")
+var (
+	ErrCacheMiss  = errors.New("cache miss")
+	ErrInvalidTTL = errors.New("ttl must be positive")
+)
+
+// incrWithTTLScript atomically increments a counter and ensures a TTL is always attached,
+// self-healing any key left without expiration (PTTL == -1) so clients cannot be locked out forever.
+var incrWithTTLScript = redis.NewScript(`
+local current = redis.call("INCR", KEYS[1])
+if current == 1 or redis.call("PTTL", KEYS[1]) == -1 then
+    redis.call("PEXPIRE", KEYS[1], ARGV[1])
+end
+return current
+`)
 
 type Client struct {
 	rdb *redis.Client
@@ -47,20 +60,20 @@ func (c *Client) Set(ctx context.Context, key string, value any, ttl time.Durati
 	return c.rdb.Set(ctx, key, value, ttl).Err()
 }
 
-func (c *Client) Delete(ctx context.Context, key ...string) error {
-	return c.rdb.Del(ctx, key...).Err()
+func (c *Client) Delete(ctx context.Context, keys ...string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	return c.rdb.Del(ctx, keys...).Err()
 }
 
+// IncrWithTTL atomically increments a rate-limit counter and ensures an expiration window.
 func (c *Client) IncrWithTTL(ctx context.Context, key string, ttl time.Duration) (int64, error) {
-	count, err := c.rdb.Incr(ctx, key).Result()
-	if err != nil {
-		return 0, err
+	ttlMillis := ttl.Milliseconds()
+	if ttlMillis <= 0 {
+		return 0, ErrInvalidTTL
 	}
-
-	if count == 1 {
-		_ = c.rdb.Expire(ctx, key, ttl).Err()
-	}
-	return count, nil
+	return incrWithTTLScript.Run(ctx, c.rdb, []string{key}, ttlMillis).Int64()
 }
 
 func (c *Client) Close() error {
