@@ -9,14 +9,15 @@ import (
 type Code string
 
 const (
-	CodeValidation   Code = "VALIDATION_ERROR"
-	CodeUnauthorized Code = "UNAUTHORIZED"
-	CodeForbidden    Code = "FORBIDDEN"
-	CodeNotFound     Code = "NOT_FOUND"
-	CodeConflict     Code = "CONFLICT"
-	CodeBusinessRule Code = "BUSINESS_RULE_VIOLATION"
-	CodeRateLimited  Code = "RATE_LIMITED"
-	CodeInternal     Code = "INTERNAL_ERROR"
+	CodeValidation         Code = "VALIDATION_ERROR"
+	CodeUnauthorized       Code = "UNAUTHORIZED"
+	CodeForbidden          Code = "FORBIDDEN"
+	CodeNotFound           Code = "NOT_FOUND"
+	CodeConflict           Code = "CONFLICT"
+	CodeBusinessRule       Code = "BUSINESS_RULE_VIOLATION"
+	CodeRateLimited        Code = "RATE_LIMITED"
+	CodeServiceUnavailable Code = "SERVICE_UNAVAILABLE"
+	CodeInternal           Code = "INTERNAL_ERROR"
 )
 
 // AppError separates safe client-facing error payloads from internal diagnostic errors.
@@ -70,6 +71,14 @@ func BusinessRule(msg string) *AppError {
 
 func RateLimited(msg string) *AppError {
 	return &AppError{Code: CodeRateLimited, Message: msg, HTTPStatus: http.StatusTooManyRequests}
+}
+
+func ServiceUnavailable(msg string) *AppError {
+	return &AppError{
+		Code:       CodeServiceUnavailable,
+		Message:    msg,
+		HTTPStatus: http.StatusServiceUnavailable,
+	}
 }
 
 func Internal(err error) *AppError {

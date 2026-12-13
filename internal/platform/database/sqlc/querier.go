@@ -6,10 +6,31 @@ package sqlc
 
 import (
 	"context"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Querier interface {
+	CreateSession(ctx context.Context, arg CreateSessionParams) (AuthSession, error)
+	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	CreateUserProfile(ctx context.Context, arg CreateUserProfileParams) (UserProfile, error)
+	GetSessionByAccessHash(ctx context.Context, accessTokenHash string) (AuthSession, error)
+	GetSessionByRefreshHash(ctx context.Context, refreshTokenHash pgtype.Text) (AuthSession, error)
+	GetUserByEmail(ctx context.Context, email string) (User, error)
+	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
+	GetUserProfileByUserID(ctx context.Context, id uuid.UUID) (GetUserProfileByUserIDRow, error)
+	ListActiveSessionsByUser(ctx context.Context, arg ListActiveSessionsByUserParams) ([]ListActiveSessionsByUserRow, error)
+	MarkSessionRotated(ctx context.Context, arg MarkSessionRotatedParams) (int64, error)
 	PingDB(ctx context.Context) (int32, error)
+	RecordFailedLoginAttempt(ctx context.Context, arg RecordFailedLoginAttemptParams) (RecordFailedLoginAttemptRow, error)
+	ResetLoginAttempts(ctx context.Context, arg ResetLoginAttemptsParams) error
+	RevokeAllUserSessions(ctx context.Context, arg RevokeAllUserSessionsParams) ([]string, error)
+	RevokeSessionByIDAndUser(ctx context.Context, arg RevokeSessionByIDAndUserParams) (RevokeSessionByIDAndUserRow, error)
+	RevokeSessionFamily(ctx context.Context, arg RevokeSessionFamilyParams) ([]string, error)
+	UpdateUserAuthState(ctx context.Context, arg UpdateUserAuthStateParams) (User, error)
+	UpdateUserPasswordHash(ctx context.Context, arg UpdateUserPasswordHashParams) error
+	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (UpdateUserProfileRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

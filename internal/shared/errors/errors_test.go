@@ -43,6 +43,7 @@ func TestConstructors_MapExpectedHTTPStatusAndCode(t *testing.T) {
 		{"business rule", BusinessRule("max 2 active habits"), CodeBusinessRule, http.StatusUnprocessableEntity},
 		{"rate limited", RateLimited("slow down"), CodeRateLimited, http.StatusTooManyRequests},
 		{"internal", Internal(stderrors.New("boom")), CodeInternal, http.StatusInternalServerError},
+		{"service unavailable", ServiceUnavailable("auth backend temporarily busy"), CodeServiceUnavailable, http.StatusServiceUnavailable},
 	}
 
 	for _, tc := range cases {

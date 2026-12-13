@@ -64,7 +64,7 @@ Technology decisions must prioritize:
 | Cache | Redis | Caching and temporary data |
 | Redis Client | go-redis | Redis integration |
 | Background Jobs | River | Persistent background processing |
-| Authentication | Authboss v3 (`github.com/volatiletech/authboss/v3`) | Native Go modular auth (hybrid: HTTP-only cookies for Web, Bearer tokens for Mobile) |
+| Authentication | Authboss v3 (`github.com/aarondl/authboss/v3`) | Native Go modular auth (hybrid: HTTP-only cookies for Web, Bearer tokens for Mobile) |
 | Validation | go-playground/validator | Request and configuration validation |
 | Logging | Go slog | Structured logging |
 | Configuration | caarlos0/env | Environment configuration |
@@ -473,7 +473,7 @@ Do not cache every database query by default.
 
 ## 8.1 Authentication Strategy (Authboss v3 — Hybrid Web & Mobile)
 
-Daymark uses **Authboss v3** (`github.com/volatiletech/authboss/v3`) to provide modular, native Go authentication without maintaining a separate companion auth service.
+Daymark uses **Authboss v3** (`github.com/aarondl/authboss/v3`) to provide modular, native Go authentication without maintaining a separate companion auth service.
 
 Authboss v3 runs directly inside `daymark-backend` (`internal/modules/auth/`), backed by **PostgreSQL** (local in dev/CI, Supabase in staging/prod via `pgx`/`sqlc` implementing `authboss.ServerStorer`) and **Redis** for session/token state caching.
 
