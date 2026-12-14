@@ -56,11 +56,11 @@ type AuthConfig struct {
 	RefreshTokenTTL    time.Duration `env:"AUTH_REFRESH_TOKEN_TTL" envDefault:"720h" validate:"gt=0"`
 	CookieSecure       bool          `env:"AUTH_COOKIE_SECURE" envDefault:"false"`
 	CookieDomain       string        `env:"AUTH_COOKIE_DOMAIN"`
-	Argon2MemoryKiB    uint32        `env:"AUTH_ARGON2_MEMORY_KIB" envDefault:"19456" validate:"min=1024"`
-	Argon2Iterations   uint32        `env:"AUTH_ARGON2_ITERATIONS" envDefault:"2" validate:"min=1"`
-	Argon2Parallelism  uint8         `env:"AUTH_ARGON2_PARALLELISM" envDefault:"1" validate:"min=1"`
-	Argon2SaltLength   uint32        `env:"AUTH_ARGON2_SALT_LENGTH" envDefault:"16" validate:"min=16"`
-	Argon2KeyLength    uint32        `env:"AUTH_ARGON2_KEY_LENGTH" envDefault:"32" validate:"min=16"`
+	Argon2MemoryKiB    uint32        `env:"AUTH_ARGON2_MEMORY_KIB" envDefault:"19456" validate:"min=1024,max=524288"`
+	Argon2Iterations   uint32        `env:"AUTH_ARGON2_ITERATIONS" envDefault:"2" validate:"min=1,max=20"`
+	Argon2Parallelism  uint8         `env:"AUTH_ARGON2_PARALLELISM" envDefault:"1" validate:"min=1,max=16"`
+	Argon2SaltLength   uint32        `env:"AUTH_ARGON2_SALT_LENGTH" envDefault:"16" validate:"min=16,max=64"`
+	Argon2KeyLength    uint32        `env:"AUTH_ARGON2_KEY_LENGTH" envDefault:"32" validate:"min=16,max=128"`
 	HashMaxConcurrency int           `env:"AUTH_HASH_MAX_CONCURRENCY" envDefault:"4" validate:"min=1"`
 	HashAcquireTimeout time.Duration `env:"AUTH_HASH_ACQUIRE_TIMEOUT" envDefault:"2s" validate:"gt=0"`
 }

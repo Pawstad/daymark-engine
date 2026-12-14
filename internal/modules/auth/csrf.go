@@ -52,17 +52,20 @@ func (s *CSRFSigner) Verify(sessionID uuid.UUID, token string) bool {
 		return false
 	}
 
-	parts := strings.Split(token, ".")
-	if len(parts) != 2 {
+	noncePart, macPart, ok := strings.Cut(token, ".")
+	if !ok ||
+		len(noncePart) != base64.RawURLEncoding.EncodedLen(csrfNonceBytes) ||
+		len(macPart) != base64.RawURLEncoding.EncodedLen(sha256.Size) {
 		return false
 	}
 
-	nonce, err := base64.RawURLEncoding.DecodeString(parts[0])
+	strict := base64.RawURLEncoding.Strict()
+	nonce, err := strict.DecodeString(noncePart)
 	if err != nil || len(nonce) != csrfNonceBytes {
 		return false
 	}
 
-	providedMAC, err := base64.RawURLEncoding.DecodeString(parts[1])
+	providedMAC, err := strict.DecodeString(macPart)
 	if err != nil || len(providedMAC) != sha256.Size {
 		return false
 	}

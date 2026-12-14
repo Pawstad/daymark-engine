@@ -66,19 +66,6 @@ type Argon2Params struct {
 	AcquireTimeout time.Duration
 }
 
-// DefaultArgon2Params returns the OWASP baseline Argon2id configuration.
-func DefaultArgon2Params() Argon2Params {
-	return Argon2Params{
-		MemoryKiB:      19456, // 19 MiB
-		Iterations:     2,
-		Parallelism:    1,
-		SaltLength:     16,
-		KeyLength:      32,
-		MaxConcurrency: 4,
-		AcquireTimeout: 2 * time.Second,
-	}
-}
-
 // Argon2ParamsFromConfig maps validated AuthConfig settings into Argon2Params.
 func Argon2ParamsFromConfig(cfg config.AuthConfig) Argon2Params {
 	return Argon2Params{
@@ -139,20 +126,19 @@ func NewArgon2Hasher(params Argon2Params) (*Argon2Hasher, error) {
 		deriveKey: argon2.IDKey,
 	}
 
-	// Pre-generate a valid PHC dummy hash with current params for constant-work unknown-user timing.
-	dummySalt := make([]byte, params.SaltLength)
-	if _, err := rand.Read(dummySalt); err != nil {
-		return nil, fmt.Errorf("init dummy salt: %w", err)
+	// Pre-generate a valid PHC dummy hash with current params using random bytes
+	// (no wasted Argon2id derivation at startup) for constant-work unknown-user timing.
+	dummyBytes := make([]byte, params.SaltLength+params.KeyLength)
+	if _, err := rand.Read(dummyBytes); err != nil {
+		return nil, fmt.Errorf("init dummy hash bytes: %w", err)
 	}
-	dummyDerived := h.deriveKey(
-		[]byte("daymark-precomputed-dummy-secret"),
-		dummySalt,
-		params.Iterations,
+	h.dummyHash = formatPHCHash(
 		params.MemoryKiB,
+		params.Iterations,
 		params.Parallelism,
-		params.KeyLength,
+		dummyBytes[:params.SaltLength],
+		dummyBytes[params.SaltLength:],
 	)
-	h.dummyHash = formatPHCHash(params.MemoryKiB, params.Iterations, params.Parallelism, dummySalt, dummyDerived)
 
 	return h, nil
 }
@@ -202,6 +188,9 @@ func (h *Argon2Hasher) CompareContext(ctx context.Context, encodedHash, password
 		return err
 	}
 	if len(password) > MaxPasswordBytes {
+		if err := h.DummyCompare(ctx); err != nil {
+			return err
+		}
 		return ErrPasswordMismatch
 	}
 	if err := h.acquire(ctx); err != nil {

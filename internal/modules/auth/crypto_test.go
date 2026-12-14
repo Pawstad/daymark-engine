@@ -12,11 +12,31 @@ import (
 	"time"
 
 	"github.com/aarondl/authboss/v3"
+	"github.com/caarlos0/env/v11"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/argon2"
 
 	"github.com/Pawstad/daymark-engine/config"
 )
+
+const base64URLAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+func flipBase64URLChar(ch byte, mask int) byte {
+	idx := strings.IndexByte(base64URLAlphabet, ch)
+	if idx < 0 {
+		panic("unexpected non-base64url char")
+	}
+	return base64URLAlphabet[idx^mask]
+}
+
+func defaultConfigArgon2Params(tb testing.TB) Argon2Params {
+	tb.Helper()
+	var authCfg config.AuthConfig
+	if err := env.ParseWithOptions(&authCfg, env.Options{Environment: map[string]string{}}); err != nil {
+		tb.Fatalf("parse default AuthConfig: %v", err)
+	}
+	return Argon2ParamsFromConfig(authCfg)
+}
 
 func fastTestArgon2Params() Argon2Params {
 	return Argon2Params{
@@ -113,12 +133,27 @@ func TestCSRFSigner_BindsToSessionIDAndRejectsTampering(t *testing.T) {
 		t.Fatal("expected Verify to reject uuid.Nil")
 	}
 
-	// Tampered / malformed tokens must fail cleanly.
-	tampered := token1[:len(token1)-1] + "A"
-	if tampered == token1 {
-		tampered = token1[:len(token1)-1] + "B"
+	// Deterministic tampering tests:
+	// 1) Flip bit 0 of the final MAC char (unused trailing bit in 43-char base64url of 32 bytes).
+	// 2) Flip a data bit in the nonce.
+	// 3) Inject a newline that non-strict base64 decoders silently strip.
+	noncePart, macPart, ok := strings.Cut(token1, ".")
+	if !ok {
+		t.Fatalf("expected dot-separated token, got %q", token1)
 	}
-	for _, bad := range []string{"", "not-a-valid-token", "a.b.c", "!!!.???", tampered} {
+	trailingBitMutated := noncePart + "." + macPart[:len(macPart)-1] + string(flipBase64URLChar(macPart[len(macPart)-1], 1))
+	nonceMutated := string(flipBase64URLChar(noncePart[0], 1)) + noncePart[1:] + "." + macPart
+	newlineInjected := noncePart + "." + macPart[:10] + "\n" + macPart[10:]
+
+	for _, bad := range []string{
+		"",
+		"not-a-valid-token",
+		"a.b.c",
+		"!!!.???",
+		trailingBitMutated,
+		nonceMutated,
+		newlineInjected,
+	} {
 		if signerA.Verify(sessionA, bad) {
 			t.Fatalf("expected malformed/tampered token %q to fail verification", bad)
 		}
@@ -250,10 +285,15 @@ func TestArgon2Hasher_RejectsMalformedOrAbusivePHCHashes(t *testing.T) {
 		"",
 		"$bcrypt$v=19$m=1024,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g",
 		"$argon2id$v=18$m=1024,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g",
-		"$argon2id$v=19$m=999999999,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g", // abusive memory
-		"$argon2id$v=19$m=1024,t=999,p=1$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g",    // abusive iterations
-		"$argon2id$v=19$m=1024,t=1,p=1$!!!notbase64!!!$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g",
-		"$argon2id$v=19$m=1024,t=1,p=1$short$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g",
+		"$argon2id$v=19$m=1024,t=0,p=1$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g",        // panic guard: t=0
+		"$argon2id$v=19$m=1024,t=1,p=0$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g",        // panic guard: p=0
+		"$argon2id$v=19$m=1024,t=1,p=17$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g",       // abusive parallelism
+		"$argon2id$v=19$m=999999999,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g",  // abusive memory
+		"$argon2id$v=19$m=1024,t=999,p=1$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g",     // abusive iterations
+		"$argon2id$v=19$m=1024,t=1,p=1$!!!notbase64!!!$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g",               // bad salt base64
+		"$argon2id$v=19$m=1024,t=1,p=1$short$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g",                         // short salt
+		"$argon2id$v=19$m=1024,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$!!!notbase64!!!",                                    // bad hash base64
+		"$argon2id$v=19$m=1024,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$c2hvcnQ",                                            // short hash (<16B)
 	}
 
 	for _, bad := range badHashes {
@@ -274,6 +314,10 @@ func TestArgon2Hasher_SemaphoreSaturationRespectsContextAndTimeout(t *testing.T)
 	h, err := NewArgon2Hasher(params)
 	if err != nil {
 		t.Fatalf("NewArgon2Hasher failed: %v", err)
+	}
+	existingHash, err := h.GenerateHash("valid-password-1")
+	if err != nil {
+		t.Fatalf("pre-generate hash failed: %v", err)
 	}
 
 	entered := make(chan struct{}, 2)
@@ -320,9 +364,14 @@ func TestArgon2Hasher_SemaphoreSaturationRespectsContextAndTimeout(t *testing.T)
 		t.Fatalf("expected context.Canceled on canceled waiter, got: %v", err)
 	}
 
-	// Caller 4: uncanceled caller waiting past AcquireTimeout must receive ErrHasherBusy.
+	// Caller 4: uncanceled HashContext waiting past AcquireTimeout must receive ErrHasherBusy.
 	if _, err := h.HashContext(context.Background(), "valid-password-4"); !errors.Is(err, ErrHasherBusy) {
 		t.Fatalf("expected ErrHasherBusy when semaphore saturated past timeout, got: %v", err)
+	}
+
+	// Caller 5: CompareContext (login path) waiting past AcquireTimeout must also receive ErrHasherBusy.
+	if err := h.CompareContext(context.Background(), existingHash, "valid-password-1"); !errors.Is(err, ErrHasherBusy) {
+		t.Fatalf("expected ErrHasherBusy for CompareContext when semaphore saturated, got: %v", err)
 	}
 
 	// Release active workers and confirm clean completion and bounded peak concurrency.
@@ -375,16 +424,60 @@ func TestArgon2Hasher_DummyCompareAndConfigMapping(t *testing.T) {
 	}
 }
 
+func TestArgon2Hasher_OversizedPasswordCompareRunsDummyDerivation(t *testing.T) {
+	h, err := NewArgon2Hasher(fastTestArgon2Params())
+	if err != nil {
+		t.Fatalf("NewArgon2Hasher failed: %v", err)
+	}
+	encoded, err := h.GenerateHash("valid-password-123")
+	if err != nil {
+		t.Fatalf("GenerateHash failed: %v", err)
+	}
+
+	var calls atomic.Int32
+	orig := h.deriveKey
+	h.deriveKey = func(password, salt []byte, iterations, memory uint32, threads uint8, keyLen uint32) []byte {
+		calls.Add(1)
+		return orig(password, salt, iterations, memory, threads, keyLen)
+	}
+
+	for _, oversized := range []string{
+		strings.Repeat("x", 73),
+		strings.Repeat("é", 37), // 37 runes, 74 bytes
+	} {
+		before := calls.Load()
+		err := h.CompareContext(context.Background(), encoded, oversized)
+		if !errors.Is(err, ErrPasswordMismatch) {
+			t.Fatalf("expected ErrPasswordMismatch for len=%d, got: %v", len(oversized), err)
+		}
+		if calls.Load() != before+1 {
+			t.Fatalf("expected 1 dummy Argon2id derivation for oversized password (len=%d), got %d",
+				len(oversized), calls.Load()-before)
+		}
+	}
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := h.CompareContext(canceled, encoded, strings.Repeat("x", 73)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled on oversized CompareContext with canceled ctx, got: %v", err)
+	}
+}
+
 func TestNewArgon2Hasher_RejectsInvalidParams(t *testing.T) {
 	badCases := []struct {
 		name   string
 		mutate func(p *Argon2Params)
 	}{
 		{"low memory", func(p *Argon2Params) { p.MemoryKiB = 512 }},
+		{"high memory", func(p *Argon2Params) { p.MemoryKiB = 512*1024 + 1 }},
 		{"zero iterations", func(p *Argon2Params) { p.Iterations = 0 }},
+		{"high iterations", func(p *Argon2Params) { p.Iterations = 21 }},
 		{"zero parallelism", func(p *Argon2Params) { p.Parallelism = 0 }},
+		{"high parallelism", func(p *Argon2Params) { p.Parallelism = 17 }},
 		{"short salt", func(p *Argon2Params) { p.SaltLength = 8 }},
+		{"long salt", func(p *Argon2Params) { p.SaltLength = 65 }},
 		{"short key", func(p *Argon2Params) { p.KeyLength = 8 }},
+		{"long key", func(p *Argon2Params) { p.KeyLength = 129 }},
 		{"zero concurrency", func(p *Argon2Params) { p.MaxConcurrency = 0 }},
 		{"non-positive timeout", func(p *Argon2Params) { p.AcquireTimeout = 0 }},
 	}
@@ -400,7 +493,7 @@ func TestNewArgon2Hasher_RejectsInvalidParams(t *testing.T) {
 }
 
 func BenchmarkArgon2Hasher_Generate(b *testing.B) {
-	h, err := NewArgon2Hasher(DefaultArgon2Params())
+	h, err := NewArgon2Hasher(defaultConfigArgon2Params(b))
 	if err != nil {
 		b.Fatalf("NewArgon2Hasher failed: %v", err)
 	}
@@ -414,7 +507,7 @@ func BenchmarkArgon2Hasher_Generate(b *testing.B) {
 }
 
 func BenchmarkArgon2Hasher_Compare(b *testing.B) {
-	h, err := NewArgon2Hasher(DefaultArgon2Params())
+	h, err := NewArgon2Hasher(defaultConfigArgon2Params(b))
 	if err != nil {
 		b.Fatalf("NewArgon2Hasher failed: %v", err)
 	}

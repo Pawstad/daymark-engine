@@ -113,8 +113,28 @@ func TestParse_SingleFieldValidationFailures(t *testing.T) {
 			mutate: func(m map[string]string) { m["AUTH_ARGON2_MEMORY_KIB"] = "512" },
 		},
 		{
+			name:   "AUTH_ARGON2_MEMORY_KIB above 524288",
+			mutate: func(m map[string]string) { m["AUTH_ARGON2_MEMORY_KIB"] = "1048576" },
+		},
+		{
+			name:   "AUTH_ARGON2_ITERATIONS above 20",
+			mutate: func(m map[string]string) { m["AUTH_ARGON2_ITERATIONS"] = "21" },
+		},
+		{
+			name:   "AUTH_ARGON2_PARALLELISM above 16",
+			mutate: func(m map[string]string) { m["AUTH_ARGON2_PARALLELISM"] = "17" },
+		},
+		{
 			name:   "AUTH_ARGON2_SALT_LENGTH below 16",
 			mutate: func(m map[string]string) { m["AUTH_ARGON2_SALT_LENGTH"] = "8" },
+		},
+		{
+			name:   "AUTH_ARGON2_SALT_LENGTH above 64",
+			mutate: func(m map[string]string) { m["AUTH_ARGON2_SALT_LENGTH"] = "65" },
+		},
+		{
+			name:   "AUTH_ARGON2_KEY_LENGTH above 128",
+			mutate: func(m map[string]string) { m["AUTH_ARGON2_KEY_LENGTH"] = "129" },
 		},
 		{
 			name:   "AUTH_HASH_MAX_CONCURRENCY zero",
