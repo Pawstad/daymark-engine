@@ -25,6 +25,45 @@ func (e DependencyStatus) Valid() bool {
 	}
 }
 
+// Defines values for ErrorCode.
+const (
+	BUSINESSRULEVIOLATION ErrorCode = "BUSINESS_RULE_VIOLATION"
+	CONFLICT              ErrorCode = "CONFLICT"
+	FORBIDDEN             ErrorCode = "FORBIDDEN"
+	INTERNALERROR         ErrorCode = "INTERNAL_ERROR"
+	NOTFOUND              ErrorCode = "NOT_FOUND"
+	RATELIMITED           ErrorCode = "RATE_LIMITED"
+	SERVICEUNAVAILABLE    ErrorCode = "SERVICE_UNAVAILABLE"
+	UNAUTHORIZED          ErrorCode = "UNAUTHORIZED"
+	VALIDATIONERROR       ErrorCode = "VALIDATION_ERROR"
+)
+
+// Valid indicates whether the value is a known member of the ErrorCode enum.
+func (e ErrorCode) Valid() bool {
+	switch e {
+	case BUSINESSRULEVIOLATION:
+		return true
+	case CONFLICT:
+		return true
+	case FORBIDDEN:
+		return true
+	case INTERNALERROR:
+		return true
+	case NOTFOUND:
+		return true
+	case RATELIMITED:
+		return true
+	case SERVICEUNAVAILABLE:
+		return true
+	case UNAUTHORIZED:
+		return true
+	case VALIDATIONERROR:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HealthStatus.
 const (
 	HealthStatusDegraded HealthStatus = "degraded"
@@ -46,14 +85,32 @@ func (e HealthStatus) Valid() bool {
 // DependencyStatus defines model for DependencyStatus.
 type DependencyStatus string
 
+// ErrorBody defines model for ErrorBody.
+type ErrorBody struct {
+	// Code Machine-readable application error code mirroring `internal/shared/errors.Code`.
+	Code ErrorCode `json:"code"`
+
+	// Details Optional field-level validation details.
+	Details *map[string]string `json:"details,omitempty"`
+
+	// Message Safe client-facing error message.
+	Message string `json:"message"`
+
+	// RequestId Correlation ID matching the `X-Request-ID` response header.
+	RequestId *string `json:"request_id,omitempty"`
+}
+
+// ErrorCode Machine-readable application error code mirroring `internal/shared/errors.Code`.
+type ErrorCode string
+
 // ErrorResponse defines model for ErrorResponse.
 type ErrorResponse struct {
-	Error struct {
-		Code      string             `json:"code"`
-		Details   *map[string]string `json:"details,omitempty"`
-		Message   string             `json:"message"`
-		RequestId *string            `json:"request_id,omitempty"`
-	} `json:"error"`
+	Error ErrorBody `json:"error"`
+}
+
+// HealthDataResponse defines model for HealthDataResponse.
+type HealthDataResponse struct {
+	Data HealthResponse `json:"data"`
 }
 
 // HealthDependencies defines model for HealthDependencies.

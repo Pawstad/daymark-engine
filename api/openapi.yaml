@@ -2,32 +2,108 @@ openapi: 3.0.3
 info:
   title: Daymark Engine API
   version: 0.1.0
-  description: Official REST API contract for Daymark Web and Mobile clients.
+  description: >-
+    Official REST API contract for Daymark Web and Mobile clients.
+
+    All JSON success responses use a `{ "data": ... }` envelope (with optional
+    `"meta"`), and all JSON error responses use a `{ "error": { ... } }`
+    envelope backed by `internal/shared/errors`.
+
+    Authentication follows a hybrid Authboss v3 model: Web clients authenticate
+    with the HTTP-only `daymark_session` cookie plus a session-bound HMAC-SHA256
+    `X-CSRF-Token` header on mutating requests, while Mobile clients
+    authenticate with 256-bit opaque Bearer tokens.
 
 servers:
+  - url: /
+    description: Current server
   - url: http://localhost:8080
     description: Local development server
+
+tags:
+  - name: System
+    description: Service health and operational readiness endpoints.
 
 components:
   securitySchemes:
     BearerAuth:
       type: http
       scheme: bearer
-      description: Mobile bearer access token issued by Authboss v3 hybrid auth.
+      bearerFormat: opaque
+      description: >-
+        256-bit cryptographically random URL-safe opaque bearer access token
+        (base64url-encoded 32 bytes; SHA-256 hex digest stored at rest) issued
+        for Mobile clients via `github.com/aarondl/authboss/v3` hybrid auth.
     CookieAuth:
       type: apiKey
       in: cookie
       name: daymark_session
-      description: Web HTTP-only session cookie (requires X-CSRF-Token on mutating requests).
+      description: >-
+        HTTP-only session cookie (`HttpOnly`, `SameSite=Lax`, `Secure` in
+        staging/production) issued for Web clients via Authboss v3 hybrid auth.
+        Mutating requests (`POST`, `PUT`, `PATCH`, `DELETE`) also require
+        `CSRFToken` (`X-CSRF-Token`).
+    CSRFToken:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: >-
+        Stateless session-bound HMAC-SHA256 CSRF token
+        (`<base64url(16-byte nonce)>.<base64url(HMAC-SHA256)>`) required on Web
+        cookie-authenticated mutating requests (`POST`, `PUT`, `PATCH`,
+        `DELETE`). Not required when authenticating with `BearerAuth`.
+
+  headers:
+    X-Request-ID:
+      description: >-
+        Per-request correlation identifier echoed from a valid caller-supplied
+        `X-Request-ID` header (`[A-Za-z0-9._-]{1,64}`) or generated as a UUIDv4.
+      required: true
+      schema:
+        type: string
+        maxLength: 64
+        example: 550e8400-e29b-41d4-a716-446655440000
+
+    X-RateLimit-Limit:
+      description: >-
+        Maximum number of requests permitted within the active rate-limit
+        window. Omitted if the rate-limit store is disabled or unavailable
+        (fail-open).
+      schema:
+        type: integer
+        minimum: 1
+        example: 120
+
+    X-RateLimit-Remaining:
+      description: >-
+        Remaining requests permitted within the active rate-limit window.
+        Omitted if the rate-limit store is disabled or unavailable (fail-open).
+      schema:
+        type: integer
+        minimum: 0
+        example: 119
+
+    Retry-After:
+      description: >-
+        Minimum number of seconds to wait before retrying a throttled or
+        temporarily unavailable request.
+      schema:
+        type: integer
+        minimum: 1
+        example: 60
 
   schemas:
     HealthStatus:
       type: string
-      enum: [ok, degraded]
+      enum:
+        - ok
+        - degraded
 
     DependencyStatus:
       type: string
-      enum: [ok, down]
+      enum:
+        - ok
+        - down
 
     HealthDependencies:
       type: object
@@ -51,65 +127,122 @@ components:
         dependencies:
           $ref: "#/components/schemas/HealthDependencies"
 
+    HealthDataResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/HealthResponse"
+
+    ErrorCode:
+      type: string
+      description: >-
+        Machine-readable application error code mirroring
+        `internal/shared/errors.Code`.
+      enum:
+        - VALIDATION_ERROR
+        - UNAUTHORIZED
+        - FORBIDDEN
+        - NOT_FOUND
+        - CONFLICT
+        - BUSINESS_RULE_VIOLATION
+        - RATE_LIMITED
+        - SERVICE_UNAVAILABLE
+        - INTERNAL_ERROR
+
+    ErrorBody:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          $ref: "#/components/schemas/ErrorCode"
+        message:
+          type: string
+          description: Safe client-facing error message.
+        request_id:
+          type: string
+          description: Correlation ID matching the `X-Request-ID` response header.
+        details:
+          type: object
+          description: Optional field-level validation details.
+          additionalProperties:
+            type: string
+
     ErrorResponse:
       type: object
       required:
         - error
       properties:
         error:
-          type: object
-          required:
-            - code
-            - message
-          properties:
-            code:
-              type: string
-            message:
-              type: string
-            request_id:
-              type: string
-            details:
-              type: object
-              additionalProperties:
-                type: string
+          $ref: "#/components/schemas/ErrorBody"
 
 paths:
   /api/v1/healthz:
     get:
       operationId: getHealth
       summary: Check API, PostgreSQL, and Redis readiness
+      description: >-
+        Verifies API liveness along with PostgreSQL and Redis connectivity
+        using a 2-second per-request timeout. Returns `200 OK` when all
+        dependencies are healthy and `503 Service Unavailable` with status
+        `degraded` when any dependency is down.
       tags:
         - System
       responses:
         "200":
           description: Service and dependencies are healthy
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/X-Request-ID"
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/X-RateLimit-Limit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/X-RateLimit-Remaining"
           content:
             application/json:
               schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/HealthResponse"
+                $ref: "#/components/schemas/HealthDataResponse"
         "429":
           description: Rate limit exceeded
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/X-Request-ID"
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/X-RateLimit-Limit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/X-RateLimit-Remaining"
+            Retry-After:
+              $ref: "#/components/headers/Retry-After"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "500":
           description: Unexpected server error
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/X-Request-ID"
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/X-RateLimit-Limit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/X-RateLimit-Remaining"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
           description: One or more dependencies are unavailable
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/X-Request-ID"
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/X-RateLimit-Limit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/X-RateLimit-Remaining"
           content:
             application/json:
               schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/HealthResponse"
+                $ref: "#/components/schemas/HealthDataResponse"

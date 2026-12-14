@@ -20,15 +20,25 @@ const swaggerUIHTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Daymark API Docs</title>
-  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" />
+  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" referrerpolicy="no-referrer" />
 </head>
 <body>
   <div id="swagger-ui"></div>
-  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js" referrerpolicy="no-referrer"></script>
   <script>
     window.onload = () => {
-      SwaggerUIBundle({ url: "/api/openapi.yaml", dom_id: "#swagger-ui" });
+      SwaggerUIBundle({
+        url: "/api/openapi.yaml",
+        dom_id: "#swagger-ui",
+        deepLinking: true,
+        persistAuthorization: true,
+        displayRequestDuration: true,
+        filter: true,
+        withCredentials: true,
+        queryConfigEnabled: false,
+      });
     };
   </script>
 </body>
@@ -85,9 +95,11 @@ func NewRouter(deps RouterDeps) (*gin.Engine, error) {
 
 	if deps.Config.App.SwaggerEnabled && !deps.Config.App.IsProduction() {
 		r.GET("/api/openapi.yaml", func(c *gin.Context) {
+			c.Header("Cache-Control", "no-store")
 			c.Data(http.StatusOK, "application/yaml; charset=utf-8", api.OpenAPISpec)
 		})
 		r.GET("/api/docs", func(c *gin.Context) {
+			c.Header("Cache-Control", "no-store")
 			c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(swaggerUIHTML))
 		})
 	}
