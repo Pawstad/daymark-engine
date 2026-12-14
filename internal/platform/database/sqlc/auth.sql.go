@@ -168,6 +168,26 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 	return i, err
 }
 
+const deleteExpiredSessions = `-- name: DeleteExpiredSessions :execrows
+DELETE FROM auth_sessions
+WHERE (refresh_expires_at IS NOT NULL AND refresh_expires_at <= $1::timestamptz)
+   OR (refresh_expires_at IS NULL AND expires_at <= $1::timestamptz)
+   OR (revoked_at IS NOT NULL AND revoked_at <= $2::timestamptz)
+`
+
+type DeleteExpiredSessionsParams struct {
+	Now           pgtype.Timestamptz `json:"now"`
+	RevokedBefore pgtype.Timestamptz `json:"revoked_before"`
+}
+
+func (q *Queries) DeleteExpiredSessions(ctx context.Context, arg DeleteExpiredSessionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredSessions, arg.Now, arg.RevokedBefore)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getSessionByAccessHash = `-- name: GetSessionByAccessHash :one
 SELECT
     id,
@@ -345,6 +365,7 @@ SELECT
 FROM auth_sessions
 WHERE user_id = $1
   AND revoked_at IS NULL
+  AND rotated_at IS NULL
   AND expires_at > $2
 ORDER BY created_at DESC
 `
@@ -493,6 +514,7 @@ UPDATE auth_sessions
 SET revoked_at = $2
 WHERE user_id = $1
   AND revoked_at IS NULL
+  AND rotated_at IS NULL
 RETURNING access_token_hash
 `
 

@@ -240,7 +240,14 @@ UPDATE auth_sessions
 SET revoked_at = $2
 WHERE user_id = $1
   AND revoked_at IS NULL
+  AND rotated_at IS NULL
 RETURNING access_token_hash;
+
+-- name: DeleteExpiredSessions :execrows
+DELETE FROM auth_sessions
+WHERE (refresh_expires_at IS NOT NULL AND refresh_expires_at <= sqlc.arg(now)::timestamptz)
+   OR (refresh_expires_at IS NULL AND expires_at <= sqlc.arg(now)::timestamptz)
+   OR (revoked_at IS NOT NULL AND revoked_at <= sqlc.arg(revoked_before)::timestamptz);
 
 -- name: ListActiveSessionsByUser :many
 SELECT
@@ -255,5 +262,6 @@ SELECT
 FROM auth_sessions
 WHERE user_id = $1
   AND revoked_at IS NULL
+  AND rotated_at IS NULL
   AND expires_at > $2
 ORDER BY created_at DESC;

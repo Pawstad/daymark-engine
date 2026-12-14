@@ -2,9 +2,12 @@ package validation
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
+	"time"
+	"unicode/utf8"
 
 	"github.com/go-playground/validator/v10"
 
@@ -49,6 +52,42 @@ func Struct(s any) error {
 		details[fieldPath(fe)] = formatTagMessage(fe)
 	}
 	return apperrors.Validation("validation failed", details)
+}
+
+// IsEmail validates a single email string using the shared validator/v10 email rule.
+func IsEmail(raw string) bool {
+	return getValidator().Var(raw, "required,email") == nil
+}
+
+// FieldError constructs a standard 400 VALIDATION_ERROR for a single field.
+func FieldError(field, message string) *apperrors.AppError {
+	return apperrors.Validation("validation failed", map[string]string{
+		field: message,
+	})
+}
+
+// NormalizeTimezone trims raw, falls back when blank, and validates an IANA timezone name.
+func NormalizeTimezone(raw, fallback string) (string, error) {
+	tz := strings.TrimSpace(raw)
+	if tz == "" {
+		return fallback, nil
+	}
+	if _, err := time.LoadLocation(tz); err != nil {
+		return "", FieldError("timezone", "must be a valid IANA timezone")
+	}
+	return tz, nil
+}
+
+// NormalizeDisplayName trims raw and checks optional/required presence and rune length bounds.
+func NormalizeDisplayName(raw string, maxRunes int, required bool) (string, error) {
+	name := strings.TrimSpace(raw)
+	if required && name == "" {
+		return "", FieldError("display_name", "is required")
+	}
+	if maxRunes > 0 && utf8.RuneCountInString(name) > maxRunes {
+		return "", FieldError("display_name", fmt.Sprintf("must be at most %d characters", maxRunes))
+	}
+	return name, nil
 }
 
 func fieldPath(fe validator.FieldError) string {

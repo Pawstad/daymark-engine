@@ -15,6 +15,7 @@ type Querier interface {
 	CreateSession(ctx context.Context, arg CreateSessionParams) (AuthSession, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	CreateUserProfile(ctx context.Context, arg CreateUserProfileParams) (UserProfile, error)
+	DeleteExpiredSessions(ctx context.Context, arg DeleteExpiredSessionsParams) (int64, error)
 	GetSessionByAccessHash(ctx context.Context, accessTokenHash string) (AuthSession, error)
 	GetSessionByRefreshHash(ctx context.Context, refreshTokenHash pgtype.Text) (AuthSession, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
