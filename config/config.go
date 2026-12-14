@@ -50,12 +50,19 @@ type LogConfig struct {
 }
 
 type AuthConfig struct {
-	SessionSecret   string        `env:"AUTH_SESSION_SECRET" validate:"required,min=32"`
-	CSRFSecret      string        `env:"AUTH_CSRF_SECRET" validate:"required,min=32"`
-	AccessTokenTTL  time.Duration `env:"AUTH_ACCESS_TOKEN_TTL" envDefault:"15m" validate:"gt=0"`
-	RefreshTokenTTL time.Duration `env:"AUTH_REFRESH_TOKEN_TTL" envDefault:"720h" validate:"gt=0"`
-	CookieSecure    bool          `env:"AUTH_COOKIE_SECURE" envDefault:"false"`
-	CookieDomain    string        `env:"AUTH_COOKIE_DOMAIN"`
+	SessionSecret      string        `env:"AUTH_SESSION_SECRET" validate:"required,min=32"`
+	CSRFSecret         string        `env:"AUTH_CSRF_SECRET" validate:"required,min=32"`
+	AccessTokenTTL     time.Duration `env:"AUTH_ACCESS_TOKEN_TTL" envDefault:"15m" validate:"gt=0"`
+	RefreshTokenTTL    time.Duration `env:"AUTH_REFRESH_TOKEN_TTL" envDefault:"720h" validate:"gt=0"`
+	CookieSecure       bool          `env:"AUTH_COOKIE_SECURE" envDefault:"false"`
+	CookieDomain       string        `env:"AUTH_COOKIE_DOMAIN"`
+	Argon2MemoryKiB    uint32        `env:"AUTH_ARGON2_MEMORY_KIB" envDefault:"19456" validate:"min=1024"`
+	Argon2Iterations   uint32        `env:"AUTH_ARGON2_ITERATIONS" envDefault:"2" validate:"min=1"`
+	Argon2Parallelism  uint8         `env:"AUTH_ARGON2_PARALLELISM" envDefault:"1" validate:"min=1"`
+	Argon2SaltLength   uint32        `env:"AUTH_ARGON2_SALT_LENGTH" envDefault:"16" validate:"min=16"`
+	Argon2KeyLength    uint32        `env:"AUTH_ARGON2_KEY_LENGTH" envDefault:"32" validate:"min=16"`
+	HashMaxConcurrency int           `env:"AUTH_HASH_MAX_CONCURRENCY" envDefault:"4" validate:"min=1"`
+	HashAcquireTimeout time.Duration `env:"AUTH_HASH_ACQUIRE_TIMEOUT" envDefault:"2s" validate:"gt=0"`
 }
 
 // LogValue masks secrets if AuthConfig is ever passed to slog.
@@ -67,6 +74,13 @@ func (a AuthConfig) LogValue() slog.Value {
 		slog.Duration("refresh_token_ttl", a.RefreshTokenTTL),
 		slog.Bool("cookie_secure", a.CookieSecure),
 		slog.String("cookie_domain", a.CookieDomain),
+		slog.Uint64("argon2_memory_kib", uint64(a.Argon2MemoryKiB)),
+		slog.Uint64("argon2_iterations", uint64(a.Argon2Iterations)),
+		slog.Uint64("argon2_parallelism", uint64(a.Argon2Parallelism)),
+		slog.Uint64("argon2_salt_length", uint64(a.Argon2SaltLength)),
+		slog.Uint64("argon2_key_length", uint64(a.Argon2KeyLength)),
+		slog.Int("hash_max_concurrency", a.HashMaxConcurrency),
+		slog.Duration("hash_acquire_timeout", a.HashAcquireTimeout),
 	)
 }
 
@@ -215,6 +229,18 @@ func validateInvariants(cfg *Config) error {
 		}
 		if cfg.Auth.SessionSecret == cfg.Auth.CSRFSecret {
 			return errors.New("validate config: AUTH_SESSION_SECRET and AUTH_CSRF_SECRET must differ in staging or production")
+		}
+		if cfg.Auth.Argon2MemoryKiB < 19456 {
+			return fmt.Errorf("validate config: AUTH_ARGON2_MEMORY_KIB (%d) must be at least 19456 in staging or production",
+				cfg.Auth.Argon2MemoryKiB)
+		}
+		if cfg.Auth.Argon2Iterations < 2 {
+			return fmt.Errorf("validate config: AUTH_ARGON2_ITERATIONS (%d) must be at least 2 in staging or production",
+				cfg.Auth.Argon2Iterations)
+		}
+		if cfg.Auth.Argon2KeyLength < 32 {
+			return fmt.Errorf("validate config: AUTH_ARGON2_KEY_LENGTH (%d) must be at least 32 in staging or production",
+				cfg.Auth.Argon2KeyLength)
 		}
 		if hasPlaceholderPrefix(cfg.Auth.SessionSecret) || hasPlaceholderPrefix(cfg.Auth.CSRFSecret) {
 			return errors.New("validate config: placeholder auth secrets are not allowed in staging or production")

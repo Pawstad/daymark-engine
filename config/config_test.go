@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/caarlos0/env/v11"
 )
@@ -51,6 +52,18 @@ func TestParse_ValidDevAndTransactionPool(t *testing.T) {
 	if !strings.Contains(cfg.Database.DSN(), "p%40ss%3Aw%2Ford%231") {
 		t.Fatalf("expected URL-encoded password in DSN, got: %s", cfg.Database.DSN())
 	}
+	if cfg.Auth.Argon2MemoryKiB != 19456 || cfg.Auth.Argon2Iterations != 2 || cfg.Auth.Argon2Parallelism != 1 {
+		t.Fatalf("unexpected argon2 defaults: m=%d t=%d p=%d",
+			cfg.Auth.Argon2MemoryKiB, cfg.Auth.Argon2Iterations, cfg.Auth.Argon2Parallelism)
+	}
+	if cfg.Auth.Argon2SaltLength != 16 || cfg.Auth.Argon2KeyLength != 32 {
+		t.Fatalf("unexpected argon2 salt/key defaults: salt=%d key=%d",
+			cfg.Auth.Argon2SaltLength, cfg.Auth.Argon2KeyLength)
+	}
+	if cfg.Auth.HashMaxConcurrency != 4 || cfg.Auth.HashAcquireTimeout != 2*time.Second {
+		t.Fatalf("unexpected hasher concurrency defaults: max=%d timeout=%s",
+			cfg.Auth.HashMaxConcurrency, cfg.Auth.HashAcquireTimeout)
+	}
 	if len(cfg.App.CORSAllowedOrigins) != 1 || cfg.App.CORSAllowedOrigins[0] != "http://localhost:5173" {
 		t.Fatalf("expected dev localhost CORS default, got %v", cfg.App.CORSAllowedOrigins)
 	}
@@ -94,6 +107,22 @@ func TestParse_SingleFieldValidationFailures(t *testing.T) {
 		{
 			name:   "invalid DB_POOL_MODE",
 			mutate: func(m map[string]string) { m["DB_POOL_MODE"] = "bogus" },
+		},
+		{
+			name:   "AUTH_ARGON2_MEMORY_KIB below 1024",
+			mutate: func(m map[string]string) { m["AUTH_ARGON2_MEMORY_KIB"] = "512" },
+		},
+		{
+			name:   "AUTH_ARGON2_SALT_LENGTH below 16",
+			mutate: func(m map[string]string) { m["AUTH_ARGON2_SALT_LENGTH"] = "8" },
+		},
+		{
+			name:   "AUTH_HASH_MAX_CONCURRENCY zero",
+			mutate: func(m map[string]string) { m["AUTH_HASH_MAX_CONCURRENCY"] = "0" },
+		},
+		{
+			name:   "AUTH_HASH_ACQUIRE_TIMEOUT non-positive",
+			mutate: func(m map[string]string) { m["AUTH_HASH_ACQUIRE_TIMEOUT"] = "0s" },
 		},
 	}
 
@@ -150,6 +179,18 @@ func TestParse_ProductionHardening(t *testing.T) {
 				m["APP_ENV"] = "staging"
 				m["AUTH_SESSION_SECRET"] = "change-me-to-a-32-byte-minimum-secret-key"
 			},
+		},
+		{
+			name:   "weak AUTH_ARGON2_MEMORY_KIB rejected in prod",
+			mutate: func(m map[string]string) { m["AUTH_ARGON2_MEMORY_KIB"] = "4096" },
+		},
+		{
+			name:   "weak AUTH_ARGON2_ITERATIONS rejected in prod",
+			mutate: func(m map[string]string) { m["AUTH_ARGON2_ITERATIONS"] = "1" },
+		},
+		{
+			name:   "weak AUTH_ARGON2_KEY_LENGTH rejected in staging",
+			mutate: func(m map[string]string) { m["APP_ENV"] = "staging"; m["AUTH_ARGON2_KEY_LENGTH"] = "16" },
 		},
 	}
 
