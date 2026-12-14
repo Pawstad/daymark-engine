@@ -88,6 +88,8 @@ The application runs as one logical backend system while its internal codebase i
 
 Each module owns its related business logic and exposes clearly defined interfaces to other modules.
 
+For authoritative rules on responsibility-based file organization, cohesive packages, reusability, file naming, Go conventions, and mandatory task-level modularization, see [MODULAR_ARCHITECTURE.md](MODULAR_ARCHITECTURE.md).
+
 The architecture is intended to provide:
 
 - Clear business boundaries.
@@ -278,7 +280,7 @@ internal/modules/habit/
 | Mapper | Converts between domain models and DTOs. |
 | Errors | Defines module-specific errors. |
 
-Not every module must contain every file. Add components only when necessary.
+Not every module must contain every file. Add components only when necessary, and split distinct feature responsibilities into dedicated descriptive files (e.g., `password.go`, `session_cache.go`, `session_issuer.go`, `validation.go`) following [MODULAR_ARCHITECTURE.md](MODULAR_ARCHITECTURE.md).
 
 ### `internal/middleware/`
 
@@ -319,6 +321,8 @@ Contains infrastructure implementations and technical integrations.
 | jobs/ | River client, job registration, and worker infrastructure. |
 | logger/ | Application logging setup. |
 | clock/ | Time abstraction for deterministic testing. |
+| httpserver/ | Gin router wiring, server lifecycle, and composite OpenAPI handler. |
+| openapi/ | Generated OpenAPI server interfaces and DTO types (`oapi-codegen`). |
 
 Infrastructure implementations must not own business rules.
 
@@ -351,19 +355,19 @@ The goal is to preserve module ownership and avoid tightly coupled implementatio
 
 ## 5.3 Helper and Utility Placement
 
-Do not create a global `utils/` directory by default.
+Do not create a global `utils/` directory by default. Placement, reusability checks, and naming rules are governed by [MODULAR_ARCHITECTURE.md](MODULAR_ARCHITECTURE.md#3-reusability-policy).
 
-Use the following placement rules:
+Summary placement map:
 
 | Component Type | Location |
 |---|---|
-| Habit-specific helper | `modules/habit/` |
-| Authentication-specific helper | `modules/auth/` |
-| Shared generic component | `shared/` |
-| Database helper | `platform/database/` |
-| Redis helper | `platform/cache/` |
-| HTTP middleware | `middleware/` |
-| River integration | `platform/jobs/` |
+| Habit-specific helper | `internal/modules/habit/` |
+| Authentication-specific helper | `internal/modules/auth/` |
+| Shared generic component | `internal/shared/` |
+| Database helper | `internal/platform/database/` |
+| Redis helper | `internal/platform/cache/` |
+| HTTP middleware | `internal/middleware/` |
+| River integration | `internal/platform/jobs/` |
 
 Every helper should have a clear responsibility and ownership.
 
@@ -802,7 +806,7 @@ Production deployment configuration must be managed separately from local develo
 
 # 15. API and Backend Testing
 
-Testing must validate requirements and expected behavior, not simply reproduce the current source code implementation.
+Testing must validate requirements and expected behavior, not simply reproduce the current source code implementation. All tasks follow strict TDD (Red → Green → Refactor) alongside modularization as defined in [MODULAR_ARCHITECTURE.md](MODULAR_ARCHITECTURE.md#8-strict-tdd--refactoring-alignment).
 
 ## 15.1 Unit Testing
 
