@@ -11,6 +11,9 @@ import (
 	"github.com/Pawstad/daymark-engine/api"
 	"github.com/Pawstad/daymark-engine/config"
 	"github.com/Pawstad/daymark-engine/internal/middleware"
+	"github.com/Pawstad/daymark-engine/internal/modules/auth"
+	"github.com/Pawstad/daymark-engine/internal/modules/user"
+	"github.com/Pawstad/daymark-engine/internal/platform/clock"
 	"github.com/Pawstad/daymark-engine/internal/platform/openapi"
 	apperrors "github.com/Pawstad/daymark-engine/internal/shared/errors"
 	"github.com/Pawstad/daymark-engine/internal/shared/response"
@@ -45,11 +48,17 @@ const swaggerUIHTML = `<!DOCTYPE html>
 </html>`
 
 type RouterDeps struct {
-	Config         *config.Config
-	Logger         *slog.Logger
-	DB             Pinger
-	Redis          Pinger
-	RateLimitStore middleware.RateLimitStore
+	Config           *config.Config
+	Logger           *slog.Logger
+	DB               Pinger
+	Redis            Pinger
+	RateLimitStore   middleware.RateLimitStore
+	RateLimitMetrics *middleware.RateLimitMetrics
+	Clock            clock.Clock
+	AuthHandler      *auth.Handler
+	UserHandler      *user.Handler
+	SessionVerifier  middleware.SessionVerifier
+	CSRFVerifier     middleware.CSRFVerifier
 }
 
 func NewRouter(deps RouterDeps) (*gin.Engine, error) {
@@ -76,14 +85,37 @@ func NewRouter(deps RouterDeps) (*gin.Engine, error) {
 		middleware.RequestLogger(deps.Logger),
 		middleware.CORS(deps.Config.App.CORSAllowedOrigins),
 		middleware.RateLimit(deps.RateLimitStore, deps.Logger, middleware.RateLimitConfig{
-			Scope:  "global",
-			Limit:  120,
-			Window: time.Minute,
+			Scope:   "global",
+			Limit:   120,
+			Window:  time.Minute,
+			Policy:  middleware.RateLimitFailOpenWithFallback,
+			Clock:   deps.Clock,
+			Metrics: deps.RateLimitMetrics,
 		}),
 	)
 
-	healthHandler := NewHealthHandler(deps.DB, deps.Redis)
-	openapi.RegisterHandlersWithOptions(r, healthHandler, openapi.GinServerOptions{
+	authRL := middleware.RateLimit(deps.RateLimitStore, deps.Logger, middleware.RateLimitConfig{
+		Scope:   "auth",
+		Limit:   10,
+		Window:  15 * time.Minute,
+		Policy:  middleware.RateLimitFailOpenWithFallback,
+		Clock:   deps.Clock,
+		Metrics: deps.RateLimitMetrics,
+	})
+	authMW := middleware.Authenticate(deps.SessionVerifier, deps.CSRFVerifier, deps.Logger)
+
+	composite := &CompositeHandler{
+		Health: NewHealthHandler(deps.DB, deps.Redis),
+		Auth:   deps.AuthHandler,
+		User:   deps.UserHandler,
+		Logger: deps.Logger,
+	}
+
+	openapi.RegisterHandlersWithOptions(r, composite, openapi.GinServerOptions{
+		Middlewares: []openapi.MiddlewareFunc{
+			authEndpointsRateLimitMiddleware(authRL),
+			openAPIRouteAuthMiddleware(authMW),
+		},
 		ErrorHandler: func(c *gin.Context, err error, statusCode int) {
 			if statusCode >= http.StatusBadRequest && statusCode < http.StatusInternalServerError {
 				response.Fail(c, deps.Logger, apperrors.Validation("invalid request parameters", nil))

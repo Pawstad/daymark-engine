@@ -23,6 +23,10 @@ servers:
 tags:
   - name: System
     description: Service health and operational readiness endpoints.
+  - name: Auth
+    description: Hybrid Authboss v3 registration, login, token refresh, logout, and session management.
+  - name: User
+    description: Authenticated user profile retrieval and updates.
 
 components:
   securitySchemes:
@@ -179,6 +183,198 @@ components:
         error:
           $ref: "#/components/schemas/ErrorBody"
 
+    ClientType:
+      type: string
+      enum:
+        - web
+        - mobile
+
+    RegisterRequest:
+      type: object
+      required:
+        - email
+        - password
+        - client_type
+      properties:
+        email:
+          type: string
+          maxLength: 254
+          example: user@daymark.app
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+        display_name:
+          type: string
+          maxLength: 100
+        timezone:
+          type: string
+          description: Optional IANA timezone (defaults to UTC).
+          example: Asia/Jakarta
+        client_type:
+          $ref: "#/components/schemas/ClientType"
+
+    LoginRequest:
+      type: object
+      required:
+        - email
+        - password
+        - client_type
+      properties:
+        email:
+          type: string
+          maxLength: 254
+          example: user@daymark.app
+        password:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 72
+        client_type:
+          $ref: "#/components/schemas/ClientType"
+
+    RefreshRequest:
+      type: object
+      required:
+        - refresh_token
+      properties:
+        refresh_token:
+          type: string
+          minLength: 1
+
+    AuthUserSummary:
+      type: object
+      required:
+        - id
+        - email
+        - email_verified
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        email_verified:
+          type: boolean
+          readOnly: true
+
+    AuthResponse:
+      type: object
+      required:
+        - user
+        - session_id
+        - client_type
+        - expires_in
+      properties:
+        user:
+          $ref: "#/components/schemas/AuthUserSummary"
+        session_id:
+          type: string
+        client_type:
+          $ref: "#/components/schemas/ClientType"
+        access_token:
+          type: string
+          description: Returned for mobile clients only (web uses HTTP-only cookie).
+        refresh_token:
+          type: string
+          description: Returned for mobile clients only.
+        csrf_token:
+          type: string
+          description: Returned for web clients only; send in X-CSRF-Token on mutations.
+        expires_in:
+          type: integer
+          format: int64
+
+    AuthDataResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/AuthResponse"
+
+    SessionItem:
+      type: object
+      required:
+        - id
+        - client_type
+        - user_agent
+        - created_at
+        - expires_at
+        - is_current
+      properties:
+        id:
+          type: string
+        client_type:
+          $ref: "#/components/schemas/ClientType"
+        user_agent:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        is_current:
+          type: boolean
+
+    SessionsListDataResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionItem"
+
+    UserProfileResponse:
+      type: object
+      required:
+        - id
+        - email
+        - email_verified
+        - display_name
+        - timezone
+        - created_at
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        email_verified:
+          type: boolean
+          readOnly: true
+        display_name:
+          type: string
+        timezone:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    UserProfileDataResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/UserProfileResponse"
+
+    UpdateProfileRequest:
+      type: object
+      required:
+        - display_name
+        - timezone
+      properties:
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        timezone:
+          type: string
+          description: Valid IANA timezone name (e.g. Asia/Jakarta, UTC).
+
 paths:
   /api/v1/healthz:
     get:
@@ -246,3 +442,312 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthDataResponse"
+
+  /api/v1/auth/register:
+    post:
+      operationId: postAuthRegister
+      summary: Register a new user account
+      tags:
+        - Auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: Account created and session issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthDataResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Email already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Auth rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Password hasher temporarily saturated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/login:
+    post:
+      operationId: postAuthLogin
+      summary: Authenticate with email and password
+      tags:
+        - Auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated and session issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthDataResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Invalid credentials (uniform for unknown email, wrong password, locked account)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Auth rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Password hasher temporarily saturated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/refresh:
+    post:
+      operationId: postAuthRefresh
+      summary: Rotate mobile access and refresh tokens
+      tags:
+        - Auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "200":
+          description: Tokens rotated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthDataResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Invalid, expired, revoked, or reused refresh token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Auth rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/logout:
+    post:
+      operationId: postAuthLogout
+      summary: Revoke the current session
+      tags:
+        - Auth
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+          CSRFToken: []
+      responses:
+        "204":
+          description: Session revoked
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Missing or invalid CSRF token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/logout-all:
+    post:
+      operationId: postAuthLogoutAll
+      summary: Revoke all active sessions for the current user
+      tags:
+        - Auth
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+          CSRFToken: []
+      responses:
+        "204":
+          description: All sessions revoked
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Missing or invalid CSRF token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/sessions:
+    get:
+      operationId: getAuthSessions
+      summary: List active sessions for the current user
+      tags:
+        - Auth
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      responses:
+        "200":
+          description: Active sessions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionsListDataResponse"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/sessions/{sessionId}:
+    delete:
+      operationId: deleteAuthSession
+      summary: Revoke one owned session
+      tags:
+        - Auth
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+          CSRFToken: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-fA-F-]{36}$"
+      responses:
+        "204":
+          description: Session revoked
+        "400":
+          description: Invalid sessionId format
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Missing or invalid CSRF token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/me:
+    get:
+      operationId: getMe
+      summary: Get the authenticated user's profile
+      tags:
+        - User
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      responses:
+        "200":
+          description: Current user profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfileDataResponse"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    patch:
+      operationId: patchMe
+      summary: Update the authenticated user's display name and timezone
+      tags:
+        - User
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+          CSRFToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProfileRequest"
+      responses:
+        "200":
+          description: Updated user profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfileDataResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Missing or invalid CSRF token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"

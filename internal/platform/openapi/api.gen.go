@@ -4,8 +4,31 @@
 package openapi
 
 import (
+	"fmt"
+	"net/http"
+	"time"
+
 	"github.com/gin-gonic/gin"
+	"github.com/oapi-codegen/runtime"
 )
+
+// Defines values for ClientType.
+const (
+	Mobile ClientType = "mobile"
+	Web    ClientType = "web"
+)
+
+// Valid indicates whether the value is a known member of the ClientType enum.
+func (e ClientType) Valid() bool {
+	switch e {
+	case Mobile:
+		return true
+	case Web:
+		return true
+	default:
+		return false
+	}
+}
 
 // Defines values for DependencyStatus.
 const (
@@ -82,6 +105,37 @@ func (e HealthStatus) Valid() bool {
 	}
 }
 
+// AuthDataResponse defines model for AuthDataResponse.
+type AuthDataResponse struct {
+	Data AuthResponse `json:"data"`
+}
+
+// AuthResponse defines model for AuthResponse.
+type AuthResponse struct {
+	// AccessToken Returned for mobile clients only (web uses HTTP-only cookie).
+	AccessToken *string    `json:"access_token,omitempty"`
+	ClientType  ClientType `json:"client_type"`
+
+	// CsrfToken Returned for web clients only; send in X-CSRF-Token on mutations.
+	CsrfToken *string `json:"csrf_token,omitempty"`
+	ExpiresIn int64   `json:"expires_in"`
+
+	// RefreshToken Returned for mobile clients only.
+	RefreshToken *string         `json:"refresh_token,omitempty"`
+	SessionId    string          `json:"session_id"`
+	User         AuthUserSummary `json:"user"`
+}
+
+// AuthUserSummary defines model for AuthUserSummary.
+type AuthUserSummary struct {
+	Email         string `json:"email"`
+	EmailVerified *bool  `json:"email_verified,omitempty"`
+	Id            string `json:"id"`
+}
+
+// ClientType defines model for ClientType.
+type ClientType string
+
 // DependencyStatus defines model for DependencyStatus.
 type DependencyStatus string
 
@@ -128,11 +182,117 @@ type HealthResponse struct {
 // HealthStatus defines model for HealthStatus.
 type HealthStatus string
 
+// LoginRequest defines model for LoginRequest.
+type LoginRequest struct {
+	ClientType ClientType `json:"client_type"`
+
+	// Email Example: user@daymark.app
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+// RefreshRequest defines model for RefreshRequest.
+type RefreshRequest struct {
+	RefreshToken string `json:"refresh_token"`
+}
+
+// RegisterRequest defines model for RegisterRequest.
+type RegisterRequest struct {
+	ClientType  ClientType `json:"client_type"`
+	DisplayName *string    `json:"display_name,omitempty"`
+
+	// Email Example: user@daymark.app
+	Email    string `json:"email"`
+	Password string `json:"password"`
+
+	// Timezone Optional IANA timezone (defaults to UTC).
+	//
+	// Example: Asia/Jakarta
+	Timezone *string `json:"timezone,omitempty"`
+}
+
+// SessionItem defines model for SessionItem.
+type SessionItem struct {
+	ClientType ClientType `json:"client_type"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	Id         string     `json:"id"`
+	IsCurrent  bool       `json:"is_current"`
+	UserAgent  string     `json:"user_agent"`
+}
+
+// SessionsListDataResponse defines model for SessionsListDataResponse.
+type SessionsListDataResponse struct {
+	Data []SessionItem `json:"data"`
+}
+
+// UpdateProfileRequest defines model for UpdateProfileRequest.
+type UpdateProfileRequest struct {
+	DisplayName string `json:"display_name"`
+
+	// Timezone Valid IANA timezone name (e.g. Asia/Jakarta, UTC).
+	Timezone string `json:"timezone"`
+}
+
+// UserProfileDataResponse defines model for UserProfileDataResponse.
+type UserProfileDataResponse struct {
+	Data UserProfileResponse `json:"data"`
+}
+
+// UserProfileResponse defines model for UserProfileResponse.
+type UserProfileResponse struct {
+	CreatedAt     time.Time `json:"created_at"`
+	DisplayName   string    `json:"display_name"`
+	Email         string    `json:"email"`
+	EmailVerified *bool     `json:"email_verified,omitempty"`
+	Id            string    `json:"id"`
+	Timezone      string    `json:"timezone"`
+}
+
+// PostAuthLoginJSONRequestBody defines body for PostAuthLogin for application/json ContentType.
+type PostAuthLoginJSONRequestBody = LoginRequest
+
+// PostAuthRefreshJSONRequestBody defines body for PostAuthRefresh for application/json ContentType.
+type PostAuthRefreshJSONRequestBody = RefreshRequest
+
+// PostAuthRegisterJSONRequestBody defines body for PostAuthRegister for application/json ContentType.
+type PostAuthRegisterJSONRequestBody = RegisterRequest
+
+// PatchMeJSONRequestBody defines body for PatchMe for application/json ContentType.
+type PatchMeJSONRequestBody = UpdateProfileRequest
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// PostAuthLogin Authenticate with email and password
+	// (POST /api/v1/auth/login)
+	PostAuthLogin(c *gin.Context)
+	// PostAuthLogout Revoke the current session
+	// (POST /api/v1/auth/logout)
+	PostAuthLogout(c *gin.Context)
+	// PostAuthLogoutAll Revoke all active sessions for the current user
+	// (POST /api/v1/auth/logout-all)
+	PostAuthLogoutAll(c *gin.Context)
+	// PostAuthRefresh Rotate mobile access and refresh tokens
+	// (POST /api/v1/auth/refresh)
+	PostAuthRefresh(c *gin.Context)
+	// PostAuthRegister Register a new user account
+	// (POST /api/v1/auth/register)
+	PostAuthRegister(c *gin.Context)
+	// GetAuthSessions List active sessions for the current user
+	// (GET /api/v1/auth/sessions)
+	GetAuthSessions(c *gin.Context)
+	// DeleteAuthSession Revoke one owned session
+	// (DELETE /api/v1/auth/sessions/{sessionId})
+	DeleteAuthSession(c *gin.Context, sessionId string)
 	// GetHealth Check API, PostgreSQL, and Redis readiness
 	// (GET /api/v1/healthz)
 	GetHealth(c *gin.Context)
+	// GetMe Get the authenticated user's profile
+	// (GET /api/v1/me)
+	GetMe(c *gin.Context)
+	// PatchMe Update the authenticated user's display name and timezone
+	// (PATCH /api/v1/me)
+	PatchMe(c *gin.Context)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -143,6 +303,109 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(c *gin.Context)
+
+// PostAuthLogin operation middleware
+func (siw *ServerInterfaceWrapper) PostAuthLogin(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.PostAuthLogin(c)
+}
+
+// PostAuthLogout operation middleware
+func (siw *ServerInterfaceWrapper) PostAuthLogout(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.PostAuthLogout(c)
+}
+
+// PostAuthLogoutAll operation middleware
+func (siw *ServerInterfaceWrapper) PostAuthLogoutAll(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.PostAuthLogoutAll(c)
+}
+
+// PostAuthRefresh operation middleware
+func (siw *ServerInterfaceWrapper) PostAuthRefresh(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.PostAuthRefresh(c)
+}
+
+// PostAuthRegister operation middleware
+func (siw *ServerInterfaceWrapper) PostAuthRegister(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.PostAuthRegister(c)
+}
+
+// GetAuthSessions operation middleware
+func (siw *ServerInterfaceWrapper) GetAuthSessions(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetAuthSessions(c)
+}
+
+// DeleteAuthSession operation middleware
+func (siw *ServerInterfaceWrapper) DeleteAuthSession(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "sessionId" -------------
+	var sessionId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sessionId", c.Param("sessionId"), &sessionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter sessionId: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DeleteAuthSession(c, sessionId)
+}
 
 // GetHealth operation middleware
 func (siw *ServerInterfaceWrapper) GetHealth(c *gin.Context) {
@@ -155,6 +418,32 @@ func (siw *ServerInterfaceWrapper) GetHealth(c *gin.Context) {
 	}
 
 	siw.Handler.GetHealth(c)
+}
+
+// GetMe operation middleware
+func (siw *ServerInterfaceWrapper) GetMe(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetMe(c)
+}
+
+// PatchMe operation middleware
+func (siw *ServerInterfaceWrapper) PatchMe(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.PatchMe(c)
 }
 
 // GinServerOptions provides options for the Gin server.
@@ -185,4 +474,13 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	}
 
 	router.GET(options.BaseURL+"/api/v1/healthz", wrapper.GetHealth)
+	router.POST(options.BaseURL+"/api/v1/auth/register", wrapper.PostAuthRegister)
+	router.POST(options.BaseURL+"/api/v1/auth/login", wrapper.PostAuthLogin)
+	router.POST(options.BaseURL+"/api/v1/auth/refresh", wrapper.PostAuthRefresh)
+	router.POST(options.BaseURL+"/api/v1/auth/logout", wrapper.PostAuthLogout)
+	router.POST(options.BaseURL+"/api/v1/auth/logout-all", wrapper.PostAuthLogoutAll)
+	router.GET(options.BaseURL+"/api/v1/auth/sessions", wrapper.GetAuthSessions)
+	router.DELETE(options.BaseURL+"/api/v1/auth/sessions/:sessionId", wrapper.DeleteAuthSession)
+	router.GET(options.BaseURL+"/api/v1/me", wrapper.GetMe)
+	router.PATCH(options.BaseURL+"/api/v1/me", wrapper.PatchMe)
 }

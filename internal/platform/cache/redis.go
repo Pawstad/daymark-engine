@@ -30,18 +30,24 @@ type Client struct {
 	rdb *redis.Client
 }
 
-func New(ctx context.Context, cfg config.RedisConfig) (*Client, error) {
-	rdb := redis.NewClient(&redis.Options{
-		Addr:     cfg.Addr(),
-		Password: cfg.Password,
-		DB:       cfg.DB,
-	})
+// NewWithoutPing constructs a Redis client without performing an initial startup ping.
+func NewWithoutPing(cfg config.RedisConfig) *Client {
+	return &Client{
+		rdb: redis.NewClient(&redis.Options{
+			Addr:     cfg.Addr(),
+			Password: cfg.Password,
+			DB:       cfg.DB,
+		}),
+	}
+}
 
-	if err := rdb.Ping(ctx).Err(); err != nil {
-		_ = rdb.Close()
+func New(ctx context.Context, cfg config.RedisConfig) (*Client, error) {
+	c := NewWithoutPing(cfg)
+	if err := c.rdb.Ping(ctx).Err(); err != nil {
+		_ = c.rdb.Close()
 		return nil, fmt.Errorf("ping redis: %w", err)
 	}
-	return &Client{rdb: rdb}, nil
+	return c, nil
 }
 
 func (c *Client) Ping(ctx context.Context) error {
