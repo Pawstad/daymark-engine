@@ -10,7 +10,10 @@ import (
 	"time"
 
 	"github.com/Pawstad/daymark-engine/config"
+	"github.com/Pawstad/daymark-engine/internal/modules/auth"
+	"github.com/Pawstad/daymark-engine/internal/modules/user"
 	"github.com/Pawstad/daymark-engine/internal/platform/cache"
+	"github.com/Pawstad/daymark-engine/internal/platform/clock"
 	"github.com/Pawstad/daymark-engine/internal/platform/database"
 	"github.com/Pawstad/daymark-engine/internal/platform/httpserver"
 	"github.com/Pawstad/daymark-engine/internal/platform/jobs"
@@ -49,12 +52,49 @@ func main() {
 		os.Exit(1)
 	}
 
+	clk := clock.NewReal()
+
+	hasher, err := auth.NewArgon2Hasher(auth.Argon2ParamsFromConfig(cfg.Auth))
+	if err != nil {
+		log.Error("failed to initialize argon2 hasher", "error", err)
+		os.Exit(1)
+	}
+	csrfSigner, err := auth.NewCSRFSigner(cfg.Auth.CSRFSecret)
+	if err != nil {
+		log.Error("failed to initialize csrf signer", "error", err)
+		os.Exit(1)
+	}
+
+	authRepo := auth.NewPostgresRepository(dbPool)
+	authSvc := auth.NewService(auth.ServiceDeps{
+		Repo:   authRepo,
+		Hasher: hasher,
+		CSRF:   csrfSigner,
+		Cache:  redisClient,
+		Clock:  clk,
+		Logger: log,
+		Config: auth.ServiceConfigFromConfig(cfg.Auth),
+	})
+	authHandler := auth.NewHandler(authSvc, auth.CookieConfig{
+		Secure: cfg.Auth.CookieSecure,
+		Domain: cfg.Auth.CookieDomain,
+	}, log)
+
+	userRepo := user.NewPostgresRepository(dbPool)
+	userSvc := user.NewService(userRepo, clk)
+	userHandler := user.NewHandler(userSvc, log)
+
 	router, err := httpserver.NewRouter(httpserver.RouterDeps{
-		Config:         cfg,
-		Logger:         log,
-		DB:             dbPool,
-		Redis:          redisClient,
-		RateLimitStore: redisClient,
+		Config:          cfg,
+		Logger:          log,
+		DB:              dbPool,
+		Redis:           redisClient,
+		RateLimitStore:  redisClient,
+		Clock:           clk,
+		AuthHandler:     authHandler,
+		UserHandler:     userHandler,
+		SessionVerifier: httpserver.SessionVerifierAdapter{Service: authSvc},
+		CSRFVerifier:    authSvc,
 	})
 	if err != nil {
 		log.Error("failed to build http router", "error", err)

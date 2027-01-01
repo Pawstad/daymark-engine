@@ -2,32 +2,112 @@ openapi: 3.0.3
 info:
   title: Daymark Engine API
   version: 0.1.0
-  description: Official REST API contract for Daymark Web and Mobile clients.
+  description: >-
+    Official REST API contract for Daymark Web and Mobile clients.
+
+    All JSON success responses use a `{ "data": ... }` envelope (with optional
+    `"meta"`), and all JSON error responses use a `{ "error": { ... } }`
+    envelope backed by `internal/shared/errors`.
+
+    Authentication follows a hybrid Authboss v3 model: Web clients authenticate
+    with the HTTP-only `daymark_session` cookie plus a session-bound HMAC-SHA256
+    `X-CSRF-Token` header on mutating requests, while Mobile clients
+    authenticate with 256-bit opaque Bearer tokens.
 
 servers:
+  - url: /
+    description: Current server
   - url: http://localhost:8080
     description: Local development server
+
+tags:
+  - name: System
+    description: Service health and operational readiness endpoints.
+  - name: Auth
+    description: Hybrid Authboss v3 registration, login, token refresh, logout, and session management.
+  - name: User
+    description: Authenticated user profile retrieval and updates.
 
 components:
   securitySchemes:
     BearerAuth:
       type: http
       scheme: bearer
-      description: Mobile bearer access token issued by Authboss v3 hybrid auth.
+      bearerFormat: opaque
+      description: >-
+        256-bit cryptographically random URL-safe opaque bearer access token
+        (base64url-encoded 32 bytes; SHA-256 hex digest stored at rest) issued
+        for Mobile clients via `github.com/aarondl/authboss/v3` hybrid auth.
     CookieAuth:
       type: apiKey
       in: cookie
       name: daymark_session
-      description: Web HTTP-only session cookie (requires X-CSRF-Token on mutating requests).
+      description: >-
+        HTTP-only session cookie (`HttpOnly`, `SameSite=Lax`, `Secure` in
+        staging/production) issued for Web clients via Authboss v3 hybrid auth.
+        Mutating requests (`POST`, `PUT`, `PATCH`, `DELETE`) also require
+        `CSRFToken` (`X-CSRF-Token`).
+    CSRFToken:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: >-
+        Stateless session-bound HMAC-SHA256 CSRF token
+        (`<base64url(16-byte nonce)>.<base64url(HMAC-SHA256)>`) required on Web
+        cookie-authenticated mutating requests (`POST`, `PUT`, `PATCH`,
+        `DELETE`). Not required when authenticating with `BearerAuth`.
+
+  headers:
+    X-Request-ID:
+      description: >-
+        Per-request correlation identifier echoed from a valid caller-supplied
+        `X-Request-ID` header (`[A-Za-z0-9._-]{1,64}`) or generated as a UUIDv4.
+      required: true
+      schema:
+        type: string
+        maxLength: 64
+        example: 550e8400-e29b-41d4-a716-446655440000
+
+    X-RateLimit-Limit:
+      description: >-
+        Maximum number of requests permitted within the active rate-limit
+        window. Omitted if the rate-limit store is disabled or unavailable
+        (fail-open).
+      schema:
+        type: integer
+        minimum: 1
+        example: 120
+
+    X-RateLimit-Remaining:
+      description: >-
+        Remaining requests permitted within the active rate-limit window.
+        Omitted if the rate-limit store is disabled or unavailable (fail-open).
+      schema:
+        type: integer
+        minimum: 0
+        example: 119
+
+    Retry-After:
+      description: >-
+        Minimum number of seconds to wait before retrying a throttled or
+        temporarily unavailable request.
+      schema:
+        type: integer
+        minimum: 1
+        example: 60
 
   schemas:
     HealthStatus:
       type: string
-      enum: [ok, degraded]
+      enum:
+        - ok
+        - degraded
 
     DependencyStatus:
       type: string
-      enum: [ok, down]
+      enum:
+        - ok
+        - down
 
     HealthDependencies:
       type: object
@@ -51,65 +131,623 @@ components:
         dependencies:
           $ref: "#/components/schemas/HealthDependencies"
 
+    HealthDataResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/HealthResponse"
+
+    ErrorCode:
+      type: string
+      description: >-
+        Machine-readable application error code mirroring
+        `internal/shared/errors.Code`.
+      enum:
+        - VALIDATION_ERROR
+        - UNAUTHORIZED
+        - FORBIDDEN
+        - NOT_FOUND
+        - CONFLICT
+        - BUSINESS_RULE_VIOLATION
+        - RATE_LIMITED
+        - SERVICE_UNAVAILABLE
+        - INTERNAL_ERROR
+
+    ErrorBody:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          $ref: "#/components/schemas/ErrorCode"
+        message:
+          type: string
+          description: Safe client-facing error message.
+        request_id:
+          type: string
+          description: Correlation ID matching the `X-Request-ID` response header.
+        details:
+          type: object
+          description: Optional field-level validation details.
+          additionalProperties:
+            type: string
+
     ErrorResponse:
       type: object
       required:
         - error
       properties:
         error:
-          type: object
-          required:
-            - code
-            - message
-          properties:
-            code:
-              type: string
-            message:
-              type: string
-            request_id:
-              type: string
-            details:
-              type: object
-              additionalProperties:
-                type: string
+          $ref: "#/components/schemas/ErrorBody"
+
+    ClientType:
+      type: string
+      enum:
+        - web
+        - mobile
+
+    RegisterRequest:
+      type: object
+      required:
+        - email
+        - password
+        - client_type
+      properties:
+        email:
+          type: string
+          maxLength: 254
+          example: user@daymark.app
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+        display_name:
+          type: string
+          maxLength: 100
+        timezone:
+          type: string
+          description: Optional IANA timezone (defaults to UTC).
+          example: Asia/Jakarta
+        client_type:
+          $ref: "#/components/schemas/ClientType"
+
+    LoginRequest:
+      type: object
+      required:
+        - email
+        - password
+        - client_type
+      properties:
+        email:
+          type: string
+          maxLength: 254
+          example: user@daymark.app
+        password:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 72
+        client_type:
+          $ref: "#/components/schemas/ClientType"
+
+    RefreshRequest:
+      type: object
+      required:
+        - refresh_token
+      properties:
+        refresh_token:
+          type: string
+          minLength: 1
+
+    AuthUserSummary:
+      type: object
+      required:
+        - id
+        - email
+        - email_verified
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        email_verified:
+          type: boolean
+          readOnly: true
+
+    AuthResponse:
+      type: object
+      required:
+        - user
+        - session_id
+        - client_type
+        - expires_in
+      properties:
+        user:
+          $ref: "#/components/schemas/AuthUserSummary"
+        session_id:
+          type: string
+        client_type:
+          $ref: "#/components/schemas/ClientType"
+        access_token:
+          type: string
+          description: Returned for mobile clients only (web uses HTTP-only cookie).
+        refresh_token:
+          type: string
+          description: Returned for mobile clients only.
+        csrf_token:
+          type: string
+          description: Returned for web clients only; send in X-CSRF-Token on mutations.
+        expires_in:
+          type: integer
+          format: int64
+
+    AuthDataResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/AuthResponse"
+
+    SessionItem:
+      type: object
+      required:
+        - id
+        - client_type
+        - user_agent
+        - created_at
+        - expires_at
+        - is_current
+      properties:
+        id:
+          type: string
+        client_type:
+          $ref: "#/components/schemas/ClientType"
+        user_agent:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        is_current:
+          type: boolean
+
+    SessionsListDataResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionItem"
+
+    UserProfileResponse:
+      type: object
+      required:
+        - id
+        - email
+        - email_verified
+        - display_name
+        - timezone
+        - created_at
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        email_verified:
+          type: boolean
+          readOnly: true
+        display_name:
+          type: string
+        timezone:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    UserProfileDataResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/UserProfileResponse"
+
+    UpdateProfileRequest:
+      type: object
+      required:
+        - display_name
+        - timezone
+      properties:
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        timezone:
+          type: string
+          description: Valid IANA timezone name (e.g. Asia/Jakarta, UTC).
 
 paths:
   /api/v1/healthz:
     get:
       operationId: getHealth
       summary: Check API, PostgreSQL, and Redis readiness
+      description: >-
+        Verifies API liveness along with PostgreSQL and Redis connectivity
+        using a 2-second per-request timeout. Returns `200 OK` when all
+        dependencies are healthy and `503 Service Unavailable` with status
+        `degraded` when any dependency is down.
       tags:
         - System
       responses:
         "200":
           description: Service and dependencies are healthy
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/X-Request-ID"
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/X-RateLimit-Limit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/X-RateLimit-Remaining"
           content:
             application/json:
               schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/HealthResponse"
+                $ref: "#/components/schemas/HealthDataResponse"
         "429":
           description: Rate limit exceeded
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/X-Request-ID"
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/X-RateLimit-Limit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/X-RateLimit-Remaining"
+            Retry-After:
+              $ref: "#/components/headers/Retry-After"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "500":
           description: Unexpected server error
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/X-Request-ID"
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/X-RateLimit-Limit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/X-RateLimit-Remaining"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
           description: One or more dependencies are unavailable
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/X-Request-ID"
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/X-RateLimit-Limit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/X-RateLimit-Remaining"
           content:
             application/json:
               schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/HealthResponse"
+                $ref: "#/components/schemas/HealthDataResponse"
+
+  /api/v1/auth/register:
+    post:
+      operationId: postAuthRegister
+      summary: Register a new user account
+      tags:
+        - Auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: Account created and session issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthDataResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Email already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Auth rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Password hasher temporarily saturated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/login:
+    post:
+      operationId: postAuthLogin
+      summary: Authenticate with email and password
+      tags:
+        - Auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated and session issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthDataResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Invalid credentials (uniform for unknown email, wrong password, locked account)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Auth rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Password hasher temporarily saturated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/refresh:
+    post:
+      operationId: postAuthRefresh
+      summary: Rotate mobile access and refresh tokens
+      tags:
+        - Auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "200":
+          description: Tokens rotated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthDataResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Invalid, expired, revoked, or reused refresh token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Auth rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/logout:
+    post:
+      operationId: postAuthLogout
+      summary: Revoke the current session
+      tags:
+        - Auth
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+          CSRFToken: []
+      responses:
+        "204":
+          description: Session revoked
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Missing or invalid CSRF token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/logout-all:
+    post:
+      operationId: postAuthLogoutAll
+      summary: Revoke all active sessions for the current user
+      tags:
+        - Auth
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+          CSRFToken: []
+      responses:
+        "204":
+          description: All sessions revoked
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Missing or invalid CSRF token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/sessions:
+    get:
+      operationId: getAuthSessions
+      summary: List active sessions for the current user
+      tags:
+        - Auth
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      responses:
+        "200":
+          description: Active sessions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionsListDataResponse"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/sessions/{sessionId}:
+    delete:
+      operationId: deleteAuthSession
+      summary: Revoke one owned session
+      tags:
+        - Auth
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+          CSRFToken: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-fA-F-]{36}$"
+      responses:
+        "204":
+          description: Session revoked
+        "400":
+          description: Invalid sessionId format
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Missing or invalid CSRF token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/me:
+    get:
+      operationId: getMe
+      summary: Get the authenticated user's profile
+      tags:
+        - User
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      responses:
+        "200":
+          description: Current user profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfileDataResponse"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    patch:
+      operationId: patchMe
+      summary: Update the authenticated user's display name and timezone
+      tags:
+        - User
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+          CSRFToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProfileRequest"
+      responses:
+        "200":
+          description: Updated user profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfileDataResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Missing or invalid CSRF token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
