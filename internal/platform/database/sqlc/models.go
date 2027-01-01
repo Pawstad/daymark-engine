@@ -3,3 +3,49 @@
 //   sqlc v1.31.1
 
 package sqlc
+
+import (
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+type AuthSession struct {
+	ID               uuid.UUID          `json:"id"`
+	UserID           uuid.UUID          `json:"user_id"`
+	FamilyID         uuid.UUID          `json:"family_id"`
+	ClientType       string             `json:"client_type"`
+	AccessTokenHash  string             `json:"access_token_hash"`
+	RefreshTokenHash pgtype.Text        `json:"refresh_token_hash"`
+	UserAgent        string             `json:"user_agent"`
+	IpAddress        string             `json:"ip_address"`
+	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
+	RefreshExpiresAt pgtype.Timestamptz `json:"refresh_expires_at"`
+	RotatedAt        pgtype.Timestamptz `json:"rotated_at"`
+	RevokedAt        pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+}
+
+type User struct {
+	ID              uuid.UUID          `json:"id"`
+	Email           string             `json:"email"`
+	PasswordHash    string             `json:"password_hash"`
+	Confirmed       bool               `json:"confirmed"`
+	ConfirmSelector pgtype.Text        `json:"confirm_selector"`
+	ConfirmVerifier pgtype.Text        `json:"confirm_verifier"`
+	RecoverSelector pgtype.Text        `json:"recover_selector"`
+	RecoverVerifier pgtype.Text        `json:"recover_verifier"`
+	RecoverExpiry   pgtype.Timestamptz `json:"recover_expiry"`
+	AttemptCount    int32              `json:"attempt_count"`
+	LastAttempt     pgtype.Timestamptz `json:"last_attempt"`
+	LockedUntil     pgtype.Timestamptz `json:"locked_until"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
+type UserProfile struct {
+	UserID      uuid.UUID          `json:"user_id"`
+	DisplayName string             `json:"display_name"`
+	Timezone    string             `json:"timezone"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
